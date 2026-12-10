@@ -1,0 +1,38 @@
+<Project Sdk="Dalamud.NET.SDK/15.0.0">
+
+  <PropertyGroup>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <Platforms>x64</Platforms>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <AssemblyName>CompanyLedger</AssemblyName>
+    <RootNamespace>CompanyLedger</RootNamespace>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <ProduceReferenceAssembly>false</ProduceReferenceAssembly>
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <Version>0.1.0.0</Version>
+    <AssemblyVersion>0.1.0.0</AssemblyVersion>
+    <FileVersion>0.1.0.0</FileVersion>
+    <Description>Tracks Free Company Chest Gil, session deltas, consumables, and Submersible fleet/salvage values with Google Sheet &amp; Discord sync.</Description>
+    <Company>raydenhui</Company>
+    <Copyright>raydenhui 2026</Copyright>
+    <PackageProjectUrl>https://github.com/raydenhui/CompanyLedger</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/raydenhui/CompanyLedger</RepositoryUrl>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <NoWarn>$(NoWarn);IDE0003;CS1591</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Update="CompanyLedger.json">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\CompanyLedger.Core\CompanyLedger.Core.csproj" />
+  </ItemGroup>
+
+</Project>
