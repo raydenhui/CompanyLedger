@@ -21,7 +21,7 @@
     <Copyright>raydenhui 2026</Copyright>
     <PackageProjectUrl>https://github.com/raydenhui/CompanyLedger</PackageProjectUrl>
     <RepositoryUrl>https://github.com/raydenhui/CompanyLedger</RepositoryUrl>
-    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
     <NoWarn>$(NoWarn);IDE0003;CS1591</NoWarn>
   </PropertyGroup>
 

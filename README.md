@@ -42,4 +42,4 @@ dotnet test tests/CompanyLedger.Tests/CompanyLedger.Tests.csproj -c Release
 
 ## License
 
-MIT
+Apache-2.0
