@@ -1,0 +1,21 @@
+## Build results
+bin/
+obj/
+*.user
+*.suo
+.vs/
+
+## IDEs
+.idea/
+*.sln.iml
+.vscode/
+
+## Test output
+TestResults/
+*.trx
+
+## OS / Logs
+.DS_Store
+Thumbs.db
+*.log
+*.tmp
