@@ -134,8 +134,6 @@ public sealed class TrackerService : IDisposable
                 _dirty = true;
             }
 
-            CheckSubmarineReturns(now);
-
             if (_dirty && (force || (now - _lastSavedUtc) >= TimeSpan.FromSeconds(15)))
             {
                 _pluginInterface.SavePluginConfig(_config);
