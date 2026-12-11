@@ -2,8 +2,8 @@
   {
     "Author": "raydenhui",
     "Name": "CompanyLedger",
-    "Punchline": "Live Free Company Chest Gil audits, Submersible fleet & salvage valuation, and Google Sheet / Discord sync.",
-    "Description": "Tracks live Free Company Chest Gil, session Gil deltas, Magitek Repair Materials and Ceruleum Tank stock, plus Submersible rank, builds, routes, return countdowns, and last-voyage salvaged accessory vendor Gil. Exports pre-filled Google Form URLs, Discord webhook alerts, and optional one-click sync to Google Sheets via Google Apps Script.",
+    "Punchline": "Live Free Company Chest Gil audits, Submersible fleet & salvage valuation, and local or server sync.",
+    "Description": "Tracks live Free Company Chest Gil, session Gil deltas, Magitek Repair Materials and Ceruleum Tank stock, plus Submersible rank, builds, routes, return countdowns, and last-voyage salvaged accessory vendor Gil. Saves history locally on your PC or syncs with a self-hosted CompanyLedger-Server instance.",
     "Tags": [
       "ffxiv",
       "dalamud",

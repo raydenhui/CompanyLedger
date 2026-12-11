@@ -9,8 +9,6 @@ body:
       label: Usage mode
       options:
         - "Standalone plugin (PC local)"
-        - "Google Sheet / Form / Apps Script (temporary)"
-        - "Discord Webhook alerts"
         - "CompanyLedger-Server (self-hosted)"
     validations:
       required: true
@@ -44,5 +42,5 @@ body:
     attributes:
       label: Logs or screenshots (optional)
       description: >
-        Paste relevant lines from `dalamud.log` or attach screenshots. Always redact Discord webhook
-        URLs, Apps Script Web App URLs, `SYNC_TOKEN`, and server API keys before posting.
+        Paste relevant lines from `dalamud.log` or attach screenshots. Always redact server API keys
+        and personal identifiers before posting.

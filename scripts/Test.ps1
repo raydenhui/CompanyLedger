@@ -6,7 +6,7 @@
     Build configuration. Defaults to Release so linked devPlugins Debug output is untouched.
 
 .PARAMETER Filter
-    Optional xUnit filter, for example "FullyQualifiedName~FormUrlBuilder".
+    Optional xUnit filter, for example "FullyQualifiedName~LocalLedgerStore".
 
 .EXAMPLE
     pwsh -File scripts/Test.ps1

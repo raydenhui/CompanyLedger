@@ -12,7 +12,6 @@ CompanyLedger is built so players and Free Companies can choose how to store and
 
 1. **Standalone PC-Local Mode (Default):** Run only the Dalamud plugin with no server. `LocalLedgerStore` saves chest audits, Gil deltas, deduplicated voyage loot history, consumable stock snapshots, and transactions locally on your PC (`history.json`), viewable in the **History** tab with 1-click CSV export.
 2. **Shared Self-Hosted Mode:** Connect the plugin to [CompanyLedger-Server](https://github.com/raydenhui/CompanyLedger-Server) (lightweight Go + SQLite Web UI & REST API) so all FC members can view history and manage finances together, optionally paired with [nedyaR-cogs/fcfinance](https://github.com/raydenhui/nedyaR-cogs) for Discord bot integration.
-3. **Temporary Google Sheets & Discord Bridge:** Still supports pre-filled Google Form links, Discord Webhooks, and optional 1-click Google Apps Script (`apps-script/Code.gs`) sync.
 
 ## Features
 
@@ -22,10 +21,9 @@ CompanyLedger is built so players and Free Companies can choose how to store and
 - **Submersible Fleet & Salvage Valuation**
   - Reads all 4 submersibles from `HousingManager.WorkshopTerritory` (`Name`, `Rank`, `Hull/Stern/Bow/Bridge` build code, current exploration route letters, live return countdown, and NPC vendor Gil value of last-voyage salvaged accessories across all client languages).
   - Caches last-known Chest and Fleet snapshots so timers and balances stay visible outside the Company Workshop.
-- **Current Integration Tiers**
-  1. **Pre-filled Google Form Links:** Opens a Google Form with `Member`, `Date`, `Category`, `Amount`, and `Details` already filled in (`viewform?usp=pp_url&entry....`).
-  2. **Discord Webhooks:** 1-click Chest snapshot / Fleet status embeds plus optional automatic background alerts on large Chest Gil changes or Submersible returns.
-  3. **Optional 1-Click Sheet Sync (`apps-script/Code.gs`):** Writes Chest Audits to `Overview!B58:D58, H58`, updates `Submarines!B11:H14` & consumables `A19, C19:F19` without touching formulas, and appends transactions to `FormRecord(Current)`.
+- **Quick Log & Local / Server Sync**
+  - Log FC deposits, income, expenses, loans, and repayments directly from the plugin to `LocalLedgerStore` or `CompanyLedger-Server`.
+  - Automatically syncs observed Chest Gil deltas and Workshop Submarine / Stock updates to `CompanyLedger-Server` when enabled.
 
 ## Installation
 

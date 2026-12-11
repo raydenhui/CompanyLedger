@@ -14,11 +14,9 @@ public sealed class TrackerService : IDisposable
     private readonly Configuration _config;
     private readonly CompanyChestReader _chestReader;
     private readonly WorkshopSubmersibleReader _subReader;
-    private readonly SyncClient _syncClient;
     private readonly ServerSyncClient _serverClient;
     private readonly LocalLedgerStore _localStore;
     private readonly ChestDeltaTracker _deltaTracker;
-    private readonly Dictionary<int, uint> _notifiedSubReturnTimes = [];
 
     private DateTimeOffset _lastPollUtc = DateTimeOffset.MinValue;
     private DateTimeOffset _lastSavedUtc = DateTimeOffset.MinValue;
@@ -35,7 +33,6 @@ public sealed class TrackerService : IDisposable
         Configuration config,
         CompanyChestReader chestReader,
         WorkshopSubmersibleReader subReader,
-        SyncClient syncClient,
         ServerSyncClient serverClient,
         LocalLedgerStore localStore)
     {
@@ -47,7 +44,6 @@ public sealed class TrackerService : IDisposable
         _config = config;
         _chestReader = chestReader;
         _subReader = subReader;
-        _syncClient = syncClient;
         _serverClient = serverClient;
         _localStore = localStore;
         _deltaTracker = new ChestDeltaTracker(50, config.RecentGilDeltas);
@@ -112,16 +108,6 @@ public sealed class TrackerService : IDisposable
                         _config.RecentGilDeltas = _deltaTracker.History.ToList();
                         _dirty = true;
                         SyncDeltaIfEnabled(delta);
-
-                        if (_config.NotifyOnChestGilDelta &&
-                            !string.IsNullOrWhiteSpace(_config.DiscordWebhookUrl) &&
-                            Math.Abs(delta.Delta) >= _config.MinGilDeltaToNotify)
-                        {
-                            var fcName = _config.LastFcInfo?.Name ?? string.Empty;
-                            var payload = DiscordWebhookPayloadBuilder.BuildGilDeltaWebhook(
-                                fcName, delta, CurrentCharacterName);
-                            FireWebhookInBackground(payload);
-                        }
                     }
                 }
 
@@ -274,52 +260,6 @@ public sealed class TrackerService : IDisposable
             $"{s.SlotIndex}:{s.Name}:{s.Rank}:{s.BuildCode}:{s.RouteCode}:{s.ReturnTimeUnix}:{s.SalvagedAccessoriesGil}");
         var stockPart = chest is null ? "-" : $"{chest.TotalMrm}:{chest.TotalCeruleum}";
         return string.Join("|", parts) + "|" + stockPart;
-    }
-
-    private void CheckSubmarineReturns(DateTimeOffset now)
-    {
-        if (!_config.NotifyOnSubmarineReturn || string.IsNullOrWhiteSpace(_config.DiscordWebhookUrl))
-            return;
-
-        var nowUnix = now.ToUnixTimeSeconds();
-        var fcName = _config.LastFcInfo?.Name ?? string.Empty;
-
-        foreach (var sub in _config.CachedSubmarines)
-        {
-            if (sub.ReturnTimeUnix == 0)
-                continue;
-
-            if (sub.ReturnTimeUnix <= nowUnix)
-            {
-                if (_notifiedSubReturnTimes.TryGetValue(sub.SlotIndex, out var prevUnix) &&
-                    prevUnix == sub.ReturnTimeUnix)
-                {
-                    continue;
-                }
-
-                _notifiedSubReturnTimes[sub.SlotIndex] = sub.ReturnTimeUnix;
-                var payload = DiscordWebhookPayloadBuilder.BuildSubmarineReturnWebhook(fcName, sub);
-                FireWebhookInBackground(payload);
-            }
-        }
-    }
-
-    private void FireWebhookInBackground(string jsonPayload)
-    {
-        var url = _config.DiscordWebhookUrl;
-        _ = Task.Run(async () =>
-        {
-            try
-            {
-                var res = await _syncClient.PostDiscordWebhookAsync(url, jsonPayload).ConfigureAwait(false);
-                if (!res.Success)
-                    _log.Warning("Discord notification failed: {Message}", res.Message);
-            }
-            catch (Exception ex)
-            {
-                _log.Warning(ex, "Background Discord notification failed.");
-            }
-        });
     }
 
     public void Dispose()

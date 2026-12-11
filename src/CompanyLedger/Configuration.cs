@@ -13,19 +13,6 @@ public sealed class Configuration : IPluginConfiguration
     public bool AutoSyncServerOnDelta { get; set; } = true;
     public bool AutoSyncServerOnWorkshop { get; set; } = true;
 
-    // Temporary Google Sheets / Forms settings (open-source neutral defaults)
-    public string FormBaseUrl { get; set; } = string.Empty;
-    public FormFieldMapping FormFields { get; set; } = FormFieldMapping.AstrovalianDefaults();
-    public string SheetUrl { get; set; } = string.Empty;
-
-    public string AppsScriptWebAppUrl { get; set; } = string.Empty;
-    public string AppsScriptToken { get; set; } = string.Empty;
-
-    public string DiscordWebhookUrl { get; set; } = string.Empty;
-    public bool NotifyOnChestGilDelta { get; set; } = false;
-    public bool NotifyOnSubmarineReturn { get; set; } = false;
-    public long MinGilDeltaToNotify { get; set; } = 100_000;
-
     public string DefaultMemberName { get; set; } = string.Empty;
 
     // Persisted caches so data stays visible outside Workshop / away from Company Chest

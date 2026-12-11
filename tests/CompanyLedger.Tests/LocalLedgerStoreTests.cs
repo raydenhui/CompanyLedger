@@ -12,11 +12,11 @@ public sealed class LocalLedgerStoreTests
         {
             var store = new LocalLedgerStore(tempPath);
             store.AddTransaction(new FinanceTransactionDraft(
-                TransactionKind.Deposit, "nedyaR Sol", string.Empty, "2026-12-01", 10_000_000, Details: "Seed"));
+                TransactionKind.Deposit, "Tataru Taru", string.Empty, "2026-12-01", 10_000_000, Details: "Seed"));
             store.AddTransaction(new FinanceTransactionDraft(
                 TransactionKind.Expense, string.Empty, "Submarine / Workshop", "2026-12-02", 2_000_000, Details: "Parts"));
             store.AddTransaction(new FinanceTransactionDraft(
-                TransactionKind.Loan, "Ando Ryuuu", string.Empty, "2026-12-03", 1_000_000, NoInterestDays: 14, Details: "Gear"));
+                TransactionKind.Loan, "Urianger Augurelt", string.Empty, "2026-12-03", 1_000_000, NoInterestDays: 14, Details: "Gear"));
 
             var overview = store.ComputeOverview();
             Assert.Equal(3, overview.TotalRecords);
@@ -26,11 +26,11 @@ public sealed class LocalLedgerStoreTests
             Assert.Equal(1_000_000, overview.OutstandingLoansGil);
             Assert.Equal(2_000_000, overview.SubCapexGil);
 
-            var matched = store.RecordAudit(7_000_000, "nedyaR Sol", "Clean");
+            var matched = store.RecordAudit(7_000_000, "Tataru Taru", "Clean");
             Assert.Equal("Matched", matched.Status);
             Assert.Equal(0, matched.VarianceGil);
 
-            var variance = store.RecordAudit(7_450_000, "nedyaR Sol", "Unlogged salvage");
+            var variance = store.RecordAudit(7_450_000, "Tataru Taru", "Unlogged salvage");
             Assert.Equal("Variance", variance.Status);
             Assert.Equal(450_000, variance.VarianceGil);
 
@@ -40,7 +40,7 @@ public sealed class LocalLedgerStoreTests
             Assert.Equal(2, reloaded.GetAudits().Count);
             var csv = reloaded.ExportTransactionsCsv();
             Assert.Contains("Submarine / Workshop", csv);
-            Assert.Contains("Ando Ryuuu", csv);
+            Assert.Contains("Urianger Augurelt", csv);
         }
         finally
         {

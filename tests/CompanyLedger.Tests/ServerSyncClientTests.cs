@@ -41,7 +41,7 @@ public sealed class ServerSyncClientTests
             return new HttpResponseMessage(HttpStatusCode.OK)
             {
                 Content = new StringContent(
-                    "{\"fc_name\":\"Astrovalian\",\"world\":\"Tonberry\",\"total_records\":69,\"total_assets_gil\":24814682,\"chest_balance_gil\":24814682,\"member_deposits_gil\":70000000,\"outstanding_loans_gil\":0,\"net_operating_gil\":-45185318,\"reconciliation_ok\":true}",
+                    "{\"fc_name\":\"Seventh Dawn\",\"world\":\"Balmung\",\"total_records\":69,\"total_assets_gil\":12500000,\"chest_balance_gil\":12500000,\"member_deposits_gil\":50000000,\"outstanding_loans_gil\":0,\"net_operating_gil\":-37500000,\"reconciliation_ok\":true}",
                     Encoding.UTF8,
                     "application/json"),
             };
@@ -57,8 +57,8 @@ public sealed class ServerSyncClientTests
         var (ovRes, ov) = await client.FetchOverviewAsync("http://127.0.0.1:8080", "cl_test_secret_key");
         Assert.True(ovRes.Success);
         Assert.NotNull(ov);
-        Assert.Equal("Astrovalian", ov!.FcName);
-        Assert.Equal(24_814_682, ov.ChestBalanceGil);
+        Assert.Equal("Seventh Dawn", ov!.FcName);
+        Assert.Equal(12_500_000, ov.ChestBalanceGil);
         Assert.Equal("Bearer", handler.LastRequest?.Headers.Authorization?.Scheme);
         Assert.Equal("cl_test_secret_key", handler.LastRequest?.Headers.Authorization?.Parameter);
     }
@@ -73,7 +73,7 @@ public sealed class ServerSyncClientTests
                 return new HttpResponseMessage(HttpStatusCode.Created)
                 {
                     Content = new StringContent(
-                        "{\"id\":1,\"audited_at\":\"2026-12-11T10:00:00Z\",\"audit_date\":\"2026-12-11\",\"audited_by\":\"nedyaR Sol\",\"actual_gil\":24814682,\"expected_gil\":24814682,\"variance_gil\":0,\"status\":\"Matched\",\"notes\":\"OK\"}",
+                        "{\"id\":1,\"audited_at\":\"2026-12-11T10:00:00Z\",\"audit_date\":\"2026-12-11\",\"audited_by\":\"Tataru Taru\",\"actual_gil\":12500000,\"expected_gil\":12500000,\"variance_gil\":0,\"status\":\"Matched\",\"notes\":\"OK\"}",
                         Encoding.UTF8,
                         "application/json"),
                 };
@@ -91,7 +91,7 @@ public sealed class ServerSyncClientTests
         var (auditRes, audit) = await client.PostAuditAsync(
             "http://127.0.0.1:8080",
             "cl_secret_123",
-            new ServerAuditRequest(24_814_682, "nedyaR Sol", "2026-12-11", "OK"));
+            new ServerAuditRequest(12_500_000, "Tataru Taru", "2026-12-11", "OK"));
         Assert.True(auditRes.Success);
         Assert.Equal(0, audit?.VarianceGil);
         Assert.Contains("Matched", auditRes.Message);
@@ -101,7 +101,7 @@ public sealed class ServerSyncClientTests
             "cl_secret_123",
             new ServerSubmarineSyncRequest(
                 "2026-12-11T10:00:00Z",
-                "nedyaR Sol",
+                "Tataru Taru",
                 [new ServerSubmarineDto(1, "Nebula", 120, "W+S+C+C+", "JORZ", 1800000000, 0, 0, 450000, 452000, [])],
                 new ServerStockDto(400, 80, 900, 99)));
         Assert.True(subRes.Success);
@@ -115,7 +115,7 @@ public sealed class ServerSyncClientTests
         var txErr = await errClient.PostTransactionAsync(
             "http://127.0.0.1:8080",
             "cl_super_secret_token",
-            new ServerTransactionRequest("deposit", "", "", "nedyaR Sol", 1000, "2026-12-11", 0, "Test"));
+            new ServerTransactionRequest("deposit", "", "", "Tataru Taru", 1000, "2026-12-11", 0, "Test"));
         Assert.False(txErr.Success);
         Assert.Contains("401", txErr.Message);
         Assert.DoesNotContain("cl_super_secret_token", txErr.Message);

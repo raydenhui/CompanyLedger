@@ -12,7 +12,6 @@ body:
         - "Submersible Fleet & Salvage"
         - "Local PC History Storage"
         - "CompanyLedger-Server Sync"
-        - "Google Sheets / Discord Webhooks"
         - "UI & Commands"
         - "Other"
 

@@ -10,29 +10,23 @@ CompanyLedger/
 ├── src/
 │   ├── CompanyLedger.Core/          # Pure .NET 10 logic (offline-testable, no Dalamud refs)
 │   │   ├── ChestDeltaTracker.cs     # Session & persisted Gil delta history (bounded ring list)
-│   │   ├── DiscordWebhookPayloadBuilder.cs # Embed JSON builders for audits, deltas, and fleet
-│   │   ├── FormUrlBuilder.cs        # Pre-filled Google Form URL builder (`usp=pp_url`)
 │   │   ├── ItemIds.cs               # MRM (10373), Ceruleum Tank (10155), 24 repairs/cycle
 │   │   ├── LocalLedgerStore.cs      # Atomic PC-local audit, transaction, voyage & stock store
-│   │   ├── Models.cs                # Snapshots, StorageMode, Server DTOs, and script payloads
+│   │   ├── Models.cs                # Snapshots, StorageMode, SyncResult, and Server DTOs
 │   │   ├── SalvageValuation.cs      # Vendor Gil calculation (`PriceLow >= 1000` heuristic)
 │   │   ├── ServerSyncClient.cs      # Async HttpClient for CompanyLedger-Server `/api/v1/`
-│   │   ├── SubmarineFormatter.cs    # Part class codes (W/U/S/C/Y/+), route letters, countdowns
-│   │   └── SyncClient.cs            # Async HttpClient for Discord webhooks & Apps Script Web App
+│   │   └── SubmarineFormatter.cs    # Part class codes (W/U/S/C/Y/+), route letters, countdowns
 │   └── CompanyLedger/               # Dalamud API 15 plugin (`net10.0-windows7.0`, `win-x64`)
 │       ├── Game/
 │       │   ├── CompanyChestReader.cs        # InfoProxyFreeCompany + InventoryManager reads
 │       │   ├── WorkshopSubmersibleReader.cs # HousingManager.WorkshopTerritory + Lumina sheets
-│       │   └── TrackerService.cs            # 1 Hz throttled poller, local/server/webhook sync
+│       │   └── TrackerService.cs            # 1 Hz throttled poller, local & server sync
 │       ├── UI/
 │       │   └── MainWindow.cs        # ImGui tabs: Dashboard, Submarines, Quick Log, History, Settings
 │       ├── Configuration.cs         # Persisted plugin config and cached snapshots
 │       ├── GlobalUsings.cs          # Shared Dalamud / Lumina / ImGui usings
 │       ├── Plugin.cs                # Entrypoint, `/cledger` and `/companyledger` commands
 │       └── CompanyLedger.json       # Dalamud plugin manifest
-├── apps-script/
-│   ├── Code.gs                      # Temporary Google Apps Script bridge (`doPost`)
-│   └── README.md                    # Deployment steps for the temporary Google Sheet bridge
 ├── tests/
 │   └── CompanyLedger.Tests/         # xUnit tests against CompanyLedger.Core
 ├── scripts/
@@ -56,14 +50,15 @@ FFXIV Client Memory / Lumina Sheets
                                TrackerService.Poll (1 Hz, guarded)
                                  ├── Updates Configuration caches (15 s save throttle)
                                  ├── Feeds ChestDeltaTracker -> RecentGilDeltas
-                                 └── Triggers optional Discord webhooks off-thread
+                                 └── Records local voyages/stock and syncs server off-thread
                                          │
                                          ▼
                                    MainWindow (ImGui)
                                      ├── Dashboard (chest Gil, MRM, audit, deltas)
                                      ├── Submarines (fleet build, route, timer, salvage)
                                      ├── Quick Log (Deposit / Income / Expense / Loan / Repay)
-                                     └── Settings (URLs, webhook toggles, Apps Script token)
+                                     ├── History (Local transactions, audits, voyages & CSV)
+                                     └── Settings (mode selection, CompanyLedger-Server API URL/key)
 ```
 
 ### Live vs. Cached Reads
@@ -80,8 +75,7 @@ FFXIV Client Memory / Lumina Sheets
 
 ## Open-Source Dual-Mode Direction
 
-CompanyLedger is evolving from a Google Sheets-coupled tool into a general open-source Free Company
-finance and workshop suite with two clean usage modes:
+CompanyLedger is an open-source Free Company finance and workshop suite with two usage modes:
 
 1. **Mode 1 — Shared Self-Hosted Mode (`CompanyLedger-Server` + optional `fcfinance` Discord cog)**
    - An officer or FC hosts [CompanyLedger-Server](https://github.com/raydenhui/CompanyLedger-Server),
@@ -97,11 +91,3 @@ finance and workshop suite with two clean usage modes:
    - `LocalLedgerStore` persists chest audits, Gil deltas, deduplicated voyage loot drops,
      consumable stock snapshots, and manual transactions atomically in `<config>/history.json`,
      with full History browsing and CSV export inside the plugin UI.
-
-### Temporary Google Sheets Bridge
-
-For users still on Google Sheets, `GoogleSheetsTemporary` mode keeps all three legacy tiers working:
-
-1. Pre-filled Google Form URLs via `FormUrlBuilder` (`usp=pp_url`).
-2. Discord Webhook embeds via `DiscordWebhookPayloadBuilder` and `SyncClient.PostDiscordWebhookAsync`.
-3. Optional Google Apps Script sync via `apps-script/Code.gs` and `SyncClient.PostAppsScriptAsync`.
