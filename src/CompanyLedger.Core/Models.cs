@@ -148,3 +148,98 @@ public sealed record AppsScriptTransactionPayload(
     [property: JsonPropertyName("amount")] long Amount,
     [property: JsonPropertyName("noInterestDays")] int NoInterestDays,
     [property: JsonPropertyName("details")] string Details);
+
+public enum StorageMode
+{
+    StandaloneLocal = 0,
+    SelfHostedServer = 1,
+    GoogleSheetsTemporary = 2,
+}
+
+public sealed record ServerAuditRequest(
+    [property: JsonPropertyName("actual_gil")] long ActualGil,
+    [property: JsonPropertyName("audited_by")] string AuditedBy,
+    [property: JsonPropertyName("audit_date")] string AuditDate,
+    [property: JsonPropertyName("notes")] string Notes,
+    [property: JsonPropertyName("source")] string Source = "plugin");
+
+public sealed record ServerAuditRecordDto(
+    [property: JsonPropertyName("id")] long Id,
+    [property: JsonPropertyName("audited_at")] string AuditedAt,
+    [property: JsonPropertyName("audit_date")] string AuditDate,
+    [property: JsonPropertyName("audited_by")] string AuditedBy,
+    [property: JsonPropertyName("actual_gil")] long ActualGil,
+    [property: JsonPropertyName("expected_gil")] long ExpectedGil,
+    [property: JsonPropertyName("variance_gil")] long VarianceGil,
+    [property: JsonPropertyName("status")] string Status,
+    [property: JsonPropertyName("notes")] string Notes);
+
+public sealed record ServerOverviewDto(
+    [property: JsonPropertyName("fc_name")] string FcName,
+    [property: JsonPropertyName("world")] string World,
+    [property: JsonPropertyName("total_records")] int TotalRecords,
+    [property: JsonPropertyName("total_assets_gil")] long TotalAssetsGil,
+    [property: JsonPropertyName("chest_balance_gil")] long ChestBalanceGil,
+    [property: JsonPropertyName("member_deposits_gil")] long MemberDepositsGil,
+    [property: JsonPropertyName("outstanding_loans_gil")] long OutstandingLoansGil,
+    [property: JsonPropertyName("net_operating_gil")] long NetOperatingGil,
+    [property: JsonPropertyName("reconciliation_ok")] bool ReconciliationOk,
+    [property: JsonPropertyName("latest_audit")] ServerAuditRecordDto? LatestAudit);
+
+public sealed record ServerTransactionRequest(
+    [property: JsonPropertyName("kind")] string Kind,
+    [property: JsonPropertyName("scope")] string Scope,
+    [property: JsonPropertyName("category")] string Category,
+    [property: JsonPropertyName("member_name")] string MemberName,
+    [property: JsonPropertyName("amount_gil")] long AmountGil,
+    [property: JsonPropertyName("tx_date")] string TxDate,
+    [property: JsonPropertyName("no_interest_days")] int NoInterestDays,
+    [property: JsonPropertyName("details")] string Details,
+    [property: JsonPropertyName("source")] string Source = "plugin");
+
+public sealed record ServerDeltaRequest(
+    [property: JsonPropertyName("observed_at")] string ObservedAt,
+    [property: JsonPropertyName("previous_gil")] long PreviousGil,
+    [property: JsonPropertyName("new_gil")] long NewGil,
+    [property: JsonPropertyName("delta_gil")] long DeltaGil,
+    [property: JsonPropertyName("observed_by")] string ObservedBy,
+    [property: JsonPropertyName("note")] string Note);
+
+public sealed record ServerLootDto(
+    [property: JsonPropertyName("item_id")] uint ItemId,
+    [property: JsonPropertyName("name")] string Name,
+    [property: JsonPropertyName("quantity")] int Quantity,
+    [property: JsonPropertyName("vendor_price_each")] uint VendorPriceEach,
+    [property: JsonPropertyName("is_hq")] bool IsHq);
+
+public sealed record ServerSubmarineDto(
+    [property: JsonPropertyName("slot_index")] int SlotIndex,
+    [property: JsonPropertyName("name")] string Name,
+    [property: JsonPropertyName("rank")] int Rank,
+    [property: JsonPropertyName("build_code")] string BuildCode,
+    [property: JsonPropertyName("route_code")] string RouteCode,
+    [property: JsonPropertyName("return_time_unix")] long ReturnTimeUnix,
+    [property: JsonPropertyName("current_exp")] uint CurrentExp,
+    [property: JsonPropertyName("next_level_exp")] uint NextLevelExp,
+    [property: JsonPropertyName("salvaged_accessories_gil")] long SalvagedAccessoriesGil,
+    [property: JsonPropertyName("total_vendor_gil")] long TotalVendorGil,
+    [property: JsonPropertyName("last_loot")] IReadOnlyList<ServerLootDto> LastLoot);
+
+public sealed record ServerStockDto(
+    [property: JsonPropertyName("chest_mrm")] int ChestMrm,
+    [property: JsonPropertyName("bag_mrm")] int BagMrm,
+    [property: JsonPropertyName("chest_ceruleum")] int ChestCeruleum,
+    [property: JsonPropertyName("bag_ceruleum")] int BagCeruleum,
+    [property: JsonPropertyName("fc_credits")] int FcCredits = 0);
+
+public sealed record ServerSubmarineSyncRequest(
+    [property: JsonPropertyName("captured_at")] string CapturedAt,
+    [property: JsonPropertyName("captured_by")] string CapturedBy,
+    [property: JsonPropertyName("fleet")] IReadOnlyList<ServerSubmarineDto> Fleet,
+    [property: JsonPropertyName("stock")] ServerStockDto? Stock);
+
+public sealed record ServerSubmarineSyncResponse(
+    [property: JsonPropertyName("ok")] bool Ok,
+    [property: JsonPropertyName("fleet_slots_synced")] int FleetSlotsSynced,
+    [property: JsonPropertyName("new_voyages")] int NewVoyages,
+    [property: JsonPropertyName("stock_snapshot")] bool StockSnapshot);

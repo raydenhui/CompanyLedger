@@ -3,12 +3,20 @@ namespace CompanyLedger;
 [Serializable]
 public sealed class Configuration : IPluginConfiguration
 {
-    public int Version { get; set; } = 1;
+    public int Version { get; set; } = 2;
 
-    public string FormBaseUrl { get; set; } = FormUrlBuilder.DefaultAstrovalianFormUrl;
+    public StorageMode SyncMode { get; set; } = StorageMode.StandaloneLocal;
+
+    // Self-hosted CompanyLedger-Server settings
+    public string ServerUrl { get; set; } = string.Empty;
+    public string ServerApiKey { get; set; } = string.Empty;
+    public bool AutoSyncServerOnDelta { get; set; } = true;
+    public bool AutoSyncServerOnWorkshop { get; set; } = true;
+
+    // Temporary Google Sheets / Forms settings (open-source neutral defaults)
+    public string FormBaseUrl { get; set; } = string.Empty;
     public FormFieldMapping FormFields { get; set; } = FormFieldMapping.AstrovalianDefaults();
-    public string SheetUrl { get; set; } =
-        "https://docs.google.com/spreadsheets/d/14WAb2dT7nXXVAeACC-okqUYPxAVRsWss0eU5a5tEOn8/edit";
+    public string SheetUrl { get; set; } = string.Empty;
 
     public string AppsScriptWebAppUrl { get; set; } = string.Empty;
     public string AppsScriptToken { get; set; } = string.Empty;

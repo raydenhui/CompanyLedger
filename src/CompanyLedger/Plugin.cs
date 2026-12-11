@@ -13,6 +13,7 @@ public sealed class Plugin : IDalamudPlugin
     private readonly IChatGui _chatGui;
     private readonly Configuration _configuration;
     private readonly HttpClient _httpClient;
+    private readonly LocalLedgerStore _localStore;
     private readonly TrackerService _tracker;
     private readonly WindowSystem _windowSystem = new("CompanyLedger");
     private readonly MainWindow _mainWindow;
@@ -34,6 +35,9 @@ public sealed class Plugin : IDalamudPlugin
         _configuration = _pluginInterface.GetPluginConfig() as Configuration ?? new Configuration();
         _httpClient = new HttpClient { Timeout = TimeSpan.FromSeconds(25) };
         var syncClient = new SyncClient(_httpClient);
+        var serverClient = new ServerSyncClient(_httpClient);
+        var historyPath = Path.Combine(_pluginInterface.ConfigDirectory.FullName, "history.json");
+        _localStore = new LocalLedgerStore(historyPath);
 
         var chestReader = new CompanyChestReader();
         var subReader = new WorkshopSubmersibleReader(dataManager);
@@ -46,9 +50,17 @@ public sealed class Plugin : IDalamudPlugin
             _configuration,
             chestReader,
             subReader,
-            syncClient);
+            syncClient,
+            serverClient,
+            _localStore);
 
-        _mainWindow = new MainWindow(_pluginInterface, _configuration, _tracker, syncClient);
+        _mainWindow = new MainWindow(
+            _pluginInterface,
+            _configuration,
+            _tracker,
+            syncClient,
+            serverClient,
+            _localStore);
         _windowSystem.AddWindow(_mainWindow);
 
         _pluginInterface.UiBuilder.Draw += _windowSystem.Draw;

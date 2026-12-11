@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace CompanyLedger.Game;
 
 public sealed class TrackerService : IDisposable
@@ -13,11 +15,14 @@ public sealed class TrackerService : IDisposable
     private readonly CompanyChestReader _chestReader;
     private readonly WorkshopSubmersibleReader _subReader;
     private readonly SyncClient _syncClient;
+    private readonly ServerSyncClient _serverClient;
+    private readonly LocalLedgerStore _localStore;
     private readonly ChestDeltaTracker _deltaTracker;
     private readonly Dictionary<int, uint> _notifiedSubReturnTimes = [];
 
     private DateTimeOffset _lastPollUtc = DateTimeOffset.MinValue;
     private DateTimeOffset _lastSavedUtc = DateTimeOffset.MinValue;
+    private string _lastServerSubSyncSignature = string.Empty;
     private bool _dirty;
     private bool _disposed;
 
@@ -30,7 +35,9 @@ public sealed class TrackerService : IDisposable
         Configuration config,
         CompanyChestReader chestReader,
         WorkshopSubmersibleReader subReader,
-        SyncClient syncClient)
+        SyncClient syncClient,
+        ServerSyncClient serverClient,
+        LocalLedgerStore localStore)
     {
         _pluginInterface = pluginInterface;
         _framework = framework;
@@ -41,6 +48,8 @@ public sealed class TrackerService : IDisposable
         _chestReader = chestReader;
         _subReader = subReader;
         _syncClient = syncClient;
+        _serverClient = serverClient;
+        _localStore = localStore;
         _deltaTracker = new ChestDeltaTracker(50, config.RecentGilDeltas);
 
         _framework.Update += OnFrameworkUpdate;
@@ -102,6 +111,7 @@ public sealed class TrackerService : IDisposable
                     {
                         _config.RecentGilDeltas = _deltaTracker.History.ToList();
                         _dirty = true;
+                        SyncDeltaIfEnabled(delta);
 
                         if (_config.NotifyOnChestGilDelta &&
                             !string.IsNullOrWhiteSpace(_config.DiscordWebhookUrl) &&
@@ -123,6 +133,7 @@ public sealed class TrackerService : IDisposable
                     _config.LastChest.BagCeruleumCount != chest.BagCeruleumCount)
                 {
                     _config.LastChest = chest;
+                    _localStore.RecordStockIfChanged(chest);
                     _dirty = true;
                 }
             }
@@ -132,6 +143,8 @@ public sealed class TrackerService : IDisposable
             if (workshopSubs is not null && workshopSubs.Count > 0)
             {
                 _config.CachedSubmarines = workshopSubs;
+                _localStore.RecordSubmarineVoyages(workshopSubs, now);
+                SyncWorkshopIfEnabled(workshopSubs, _config.LastChest, now);
                 _dirty = true;
             }
 
@@ -148,6 +161,119 @@ public sealed class TrackerService : IDisposable
         {
             _log.Warning(ex, "Error during CompanyLedger periodic poll.");
         }
+    }
+
+    private void SyncDeltaIfEnabled(GilDeltaRecord delta)
+    {
+        if (_config.SyncMode != StorageMode.SelfHostedServer ||
+            !_config.AutoSyncServerOnDelta ||
+            string.IsNullOrWhiteSpace(_config.ServerUrl) ||
+            string.IsNullOrWhiteSpace(_config.ServerApiKey))
+        {
+            return;
+        }
+
+        var url = _config.ServerUrl;
+        var key = _config.ServerApiKey;
+        var req = new ServerDeltaRequest(
+            ObservedAt: delta.TimestampUtc.ToString("O", CultureInfo.InvariantCulture),
+            PreviousGil: delta.PreviousGil,
+            NewGil: delta.NewGil,
+            DeltaGil: delta.Delta,
+            ObservedBy: CurrentCharacterName,
+            Note: delta.Note ?? string.Empty);
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var res = await _serverClient.PostGilDeltaAsync(url, key, req).ConfigureAwait(false);
+                if (!res.Success)
+                    _log.Warning("Server delta sync failed: {Message}", res.Message);
+            }
+            catch (Exception ex)
+            {
+                _log.Warning(ex, "Background server delta sync failed.");
+            }
+        });
+    }
+
+    private void SyncWorkshopIfEnabled(List<SubmarineSnapshot> subs, ChestSnapshot? chest, DateTimeOffset now)
+    {
+        if (_config.SyncMode != StorageMode.SelfHostedServer ||
+            !_config.AutoSyncServerOnWorkshop ||
+            string.IsNullOrWhiteSpace(_config.ServerUrl) ||
+            string.IsNullOrWhiteSpace(_config.ServerApiKey))
+        {
+            return;
+        }
+
+        var sig = BuildWorkshopSignature(subs, chest);
+        if (sig == _lastServerSubSyncSignature)
+            return;
+        _lastServerSubSyncSignature = sig;
+
+        var url = _config.ServerUrl;
+        var key = _config.ServerApiKey;
+        var req = BuildSubmarineSyncRequest(subs, chest, CurrentCharacterName, now);
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var res = await _serverClient.SyncSubmarinesAsync(url, key, req).ConfigureAwait(false);
+                if (!res.Success)
+                    _log.Warning("Server workshop sync failed: {Message}", res.Message);
+            }
+            catch (Exception ex)
+            {
+                _log.Warning(ex, "Background server workshop sync failed.");
+            }
+        });
+    }
+
+    public static ServerSubmarineSyncRequest BuildSubmarineSyncRequest(
+        IReadOnlyList<SubmarineSnapshot> subs,
+        ChestSnapshot? chest,
+        string actor,
+        DateTimeOffset now)
+    {
+        var fleet = subs.Select(static s => new ServerSubmarineDto(
+            SlotIndex: s.SlotIndex,
+            Name: s.Name,
+            Rank: s.Rank,
+            BuildCode: s.BuildCode,
+            RouteCode: s.RouteCode,
+            ReturnTimeUnix: s.ReturnTimeUnix,
+            CurrentExp: s.CurrentExp,
+            NextLevelExp: s.NextLevelExp,
+            SalvagedAccessoriesGil: s.SalvagedAccessoriesGil,
+            TotalVendorGil: s.TotalVendorGil,
+            LastLoot: s.LastLoot.Select(static l => new ServerLootDto(
+                l.ItemId, l.Name, l.Quantity, l.VendorPriceEach, l.IsHq)).ToList()))
+            .ToList();
+
+        var stock = chest is null
+            ? null
+            : new ServerStockDto(
+                chest.ChestMrmCount,
+                chest.BagMrmCount,
+                chest.ChestCeruleumCount,
+                chest.BagCeruleumCount);
+
+        return new ServerSubmarineSyncRequest(
+            CapturedAt: now.ToString("O", CultureInfo.InvariantCulture),
+            CapturedBy: actor,
+            Fleet: fleet,
+            Stock: stock);
+    }
+
+    private static string BuildWorkshopSignature(List<SubmarineSnapshot> subs, ChestSnapshot? chest)
+    {
+        var parts = subs.Select(static s =>
+            $"{s.SlotIndex}:{s.Name}:{s.Rank}:{s.BuildCode}:{s.RouteCode}:{s.ReturnTimeUnix}:{s.SalvagedAccessoriesGil}");
+        var stockPart = chest is null ? "-" : $"{chest.TotalMrm}:{chest.TotalCeruleum}";
+        return string.Join("|", parts) + "|" + stockPart;
     }
 
     private void CheckSubmarineReturns(DateTimeOffset now)

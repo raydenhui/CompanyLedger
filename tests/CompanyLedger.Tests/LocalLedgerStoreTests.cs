@@ -1,0 +1,97 @@
+using CompanyLedger.Core;
+
+namespace CompanyLedger.Tests;
+
+public sealed class LocalLedgerStoreTests
+{
+    [Fact]
+    public void AddTransactionAndRecordAudit_ComputesExpectedChestBalanceAndVariance()
+    {
+        var tempPath = Path.Combine(Path.GetTempPath(), $"cl-test-{Guid.NewGuid():N}.json");
+        try
+        {
+            var store = new LocalLedgerStore(tempPath);
+            store.AddTransaction(new FinanceTransactionDraft(
+                TransactionKind.Deposit, "nedyaR Sol", string.Empty, "2026-12-01", 10_000_000, Details: "Seed"));
+            store.AddTransaction(new FinanceTransactionDraft(
+                TransactionKind.Expense, string.Empty, "Submarine / Workshop", "2026-12-02", 2_000_000, Details: "Parts"));
+            store.AddTransaction(new FinanceTransactionDraft(
+                TransactionKind.Loan, "Ando Ryuuu", string.Empty, "2026-12-03", 1_000_000, NoInterestDays: 14, Details: "Gear"));
+
+            var overview = store.ComputeOverview();
+            Assert.Equal(3, overview.TotalRecords);
+            Assert.Equal(10_000_000, overview.MemberDepositsGil);
+            Assert.Equal(7_000_000, overview.ChestBalanceGil);
+            Assert.Equal(8_000_000, overview.TotalAssetsGil);
+            Assert.Equal(1_000_000, overview.OutstandingLoansGil);
+            Assert.Equal(2_000_000, overview.SubCapexGil);
+
+            var matched = store.RecordAudit(7_000_000, "nedyaR Sol", "Clean");
+            Assert.Equal("Matched", matched.Status);
+            Assert.Equal(0, matched.VarianceGil);
+
+            var variance = store.RecordAudit(7_450_000, "nedyaR Sol", "Unlogged salvage");
+            Assert.Equal("Variance", variance.Status);
+            Assert.Equal(450_000, variance.VarianceGil);
+
+            // Reload from disk to confirm atomic persistence
+            var reloaded = new LocalLedgerStore(tempPath);
+            Assert.Equal(3, reloaded.GetTransactions().Count);
+            Assert.Equal(2, reloaded.GetAudits().Count);
+            var csv = reloaded.ExportTransactionsCsv();
+            Assert.Contains("Submarine / Workshop", csv);
+            Assert.Contains("Ando Ryuuu", csv);
+        }
+        finally
+        {
+            if (File.Exists(tempPath)) File.Delete(tempPath);
+            if (File.Exists(tempPath + ".tmp")) File.Delete(tempPath + ".tmp");
+        }
+    }
+
+    [Fact]
+    public void RecordSubmarineVoyages_DeduplicatesRepeatedSnapshotsAndAggregatesRoutes()
+    {
+        var store = new LocalLedgerStore();
+        var sub1 = new SubmarineSnapshot(
+            SlotIndex: 1,
+            Name: "Nebula",
+            Rank: 120,
+            BuildCode: "W+S+C+C+",
+            RouteCode: "JORZ",
+            ReturnTimeUnix: 1_800_000_000,
+            CurrentExp: 100,
+            NextLevelExp: 200,
+            SalvagedAccessoriesGil: 450_000,
+            TotalVendorGil: 452_000,
+            LastLoot: [new VoyageLootItem(22501, "Salvaged Ring", 50, 9000, false)],
+            CapturedAtUtc: DateTimeOffset.UtcNow);
+
+        Assert.Equal(1, store.RecordSubmarineVoyages([sub1]));
+        Assert.Equal(0, store.RecordSubmarineVoyages([sub1])); // Re-entering workshop must not duplicate
+
+        var sub2 = sub1 with { ReturnTimeUnix = 1_800_060_000, SalvagedAccessoriesGil = 350_000 };
+        Assert.Equal(1, store.RecordSubmarineVoyages([sub2]));
+
+        var stats = store.ComputeFleetStats();
+        Assert.Equal(2, stats.TotalVoyages);
+        Assert.Equal(800_000, stats.TotalSalvagedAccessoriesGil);
+        Assert.Equal(400_000, stats.AverageSalvagePerVoyage);
+        Assert.Single(stats.PerRoute);
+        Assert.Equal("JORZ", stats.PerRoute[0].RouteCode);
+    }
+
+    [Fact]
+    public void RecordStockIfChanged_AppendsOnlyWhenCountsChange()
+    {
+        var store = new LocalLedgerStore();
+        var s1 = new ChestSnapshot(100, 400, 80, 900, 99, DateTimeOffset.UtcNow);
+        var s2 = new ChestSnapshot(200, 400, 80, 900, 99, DateTimeOffset.UtcNow.AddMinutes(5));
+        var s3 = new ChestSnapshot(200, 376, 80, 900, 99, DateTimeOffset.UtcNow.AddMinutes(10));
+
+        Assert.True(store.RecordStockIfChanged(s1));
+        Assert.False(store.RecordStockIfChanged(s2));
+        Assert.True(store.RecordStockIfChanged(s3));
+        Assert.Equal(2, store.GetStockHistory().Count);
+    }
+}
