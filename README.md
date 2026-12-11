@@ -8,11 +8,11 @@ An open-source FFXIV Dalamud (API 15) plugin for tracking live **Free Company Ch
 
 ## Usage Modes (Open-Source Architecture)
 
-CompanyLedger is designed so players and Free Companies can choose how to store and share their data:
+CompanyLedger is built so players and Free Companies can choose how to store and share their data:
 
-1. **Shared Self-Hosted Mode (planned primary):** Connect the plugin to [CompanyLedger-Server](https://github.com/raydenhui/CompanyLedger-Server), a lightweight self-hosted web UI + SQLite backend, so all FC members can view history and log transactions together (optionally paired with [nedyaR-cogs/fcfinance](https://github.com/raydenhui/nedyaR-cogs) for Discord bot integration).
-2. **Standalone PC-Local Mode (planned):** Use only the Dalamud plugin with no server. The plugin reads live Chest and Submersible data and keeps full audit, delta, and voyage history locally on your PC.
-3. **Temporary Google Sheets & Discord Bridge (available today):** Uses pre-filled Google Form links, Discord Webhooks, and optional 1-click Google Apps Script (`apps-script/Code.gs`) sync while `CompanyLedger-Server` and local history storage are being built.
+1. **Standalone PC-Local Mode (Default):** Run only the Dalamud plugin with no server. `LocalLedgerStore` saves chest audits, Gil deltas, deduplicated voyage loot history, consumable stock snapshots, and transactions locally on your PC (`history.json`), viewable in the **History** tab with 1-click CSV export.
+2. **Shared Self-Hosted Mode:** Connect the plugin to [CompanyLedger-Server](https://github.com/raydenhui/CompanyLedger-Server) (lightweight Go + SQLite Web UI & REST API) so all FC members can view history and manage finances together, optionally paired with [nedyaR-cogs/fcfinance](https://github.com/raydenhui/nedyaR-cogs) for Discord bot integration.
+3. **Temporary Google Sheets & Discord Bridge:** Still supports pre-filled Google Form links, Discord Webhooks, and optional 1-click Google Apps Script (`apps-script/Code.gs`) sync.
 
 ## Features
 

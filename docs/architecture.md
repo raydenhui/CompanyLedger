@@ -13,17 +13,19 @@ CompanyLedger/
 │   │   ├── DiscordWebhookPayloadBuilder.cs # Embed JSON builders for audits, deltas, and fleet
 │   │   ├── FormUrlBuilder.cs        # Pre-filled Google Form URL builder (`usp=pp_url`)
 │   │   ├── ItemIds.cs               # MRM (10373), Ceruleum Tank (10155), 24 repairs/cycle
-│   │   ├── Models.cs                # Snapshots, transaction drafts, form mappings, script payloads
+│   │   ├── LocalLedgerStore.cs      # Atomic PC-local audit, transaction, voyage & stock store
+│   │   ├── Models.cs                # Snapshots, StorageMode, Server DTOs, and script payloads
 │   │   ├── SalvageValuation.cs      # Vendor Gil calculation (`PriceLow >= 1000` heuristic)
+│   │   ├── ServerSyncClient.cs      # Async HttpClient for CompanyLedger-Server `/api/v1/`
 │   │   ├── SubmarineFormatter.cs    # Part class codes (W/U/S/C/Y/+), route letters, countdowns
 │   │   └── SyncClient.cs            # Async HttpClient for Discord webhooks & Apps Script Web App
 │   └── CompanyLedger/               # Dalamud API 15 plugin (`net10.0-windows7.0`, `win-x64`)
 │       ├── Game/
 │       │   ├── CompanyChestReader.cs        # InfoProxyFreeCompany + InventoryManager reads
 │       │   ├── WorkshopSubmersibleReader.cs # HousingManager.WorkshopTerritory + Lumina sheets
-│       │   └── TrackerService.cs            # 1 Hz throttled poller, delta alerts, 15s config save
+│       │   └── TrackerService.cs            # 1 Hz throttled poller, local/server/webhook sync
 │       ├── UI/
-│       │   └── MainWindow.cs        # ImGui tabs: Dashboard, Submarines, Quick Log, Settings
+│       │   └── MainWindow.cs        # ImGui tabs: Dashboard, Submarines, Quick Log, History, Settings
 │       ├── Configuration.cs         # Persisted plugin config and cached snapshots
 │       ├── GlobalUsings.cs          # Shared Dalamud / Lumina / ImGui usings
 │       ├── Plugin.cs                # Entrypoint, `/cledger` and `/companyledger` commands
@@ -83,22 +85,22 @@ finance and workshop suite with two clean usage modes:
 
 1. **Mode 1 — Shared Self-Hosted Mode (`CompanyLedger-Server` + optional `fcfinance` Discord cog)**
    - An officer or FC hosts [CompanyLedger-Server](https://github.com/raydenhui/CompanyLedger-Server),
-     a lightweight low-memory web server with an embedded web UI and SQLite database.
+     a lightweight Go + SQLite (WAL) web UI and API server.
    - `CompanyLedger` pushes live chest audits, Gil deltas, submersible states, voyage loot, and
-     transaction drafts over a versioned REST API using scoped Bearer API keys.
+     transactions over `/api/v1/` via `ServerSyncClient` using scoped `plugin_sync` Bearer keys, while
+     also saving locally to `history.json`.
    - All FC members can check dashboards and log records in the web UI, and optionally connect
      [nedyaR-cogs/fcfinance](https://github.com/raydenhui/nedyaR-cogs) for Discord commands and alerts.
 
-2. **Mode 2 — Standalone PC-Local Mode (Plugin Only)**
+2. **Mode 2 — Standalone PC-Local Mode (Plugin Only, Default)**
    - Players who do not want to host a server run only the `CompanyLedger` Dalamud plugin.
-   - The plugin reads the same live FFXIV data and stores chest audits, Gil deltas, voyage logs,
-     salvage totals, and local transactions directly on the player's PC (with optional CSV export),
-     allowing them to browse full history inside the plugin UI with zero external dependencies.
+   - `LocalLedgerStore` persists chest audits, Gil deltas, deduplicated voyage loot drops,
+     consumable stock snapshots, and manual transactions atomically in `<config>/history.json`,
+     with full History browsing and CSV export inside the plugin UI.
 
 ### Temporary Google Sheets Bridge
 
-Until `CompanyLedger-Server` and PC-local history storage are implemented, the existing three
-integration tiers remain active:
+For users still on Google Sheets, `GoogleSheetsTemporary` mode keeps all three legacy tiers working:
 
 1. Pre-filled Google Form URLs via `FormUrlBuilder` (`usp=pp_url`).
 2. Discord Webhook embeds via `DiscordWebhookPayloadBuilder` and `SyncClient.PostDiscordWebhookAsync`.

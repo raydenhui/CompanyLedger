@@ -25,11 +25,12 @@ webhooks, and `apps-script/Code.gs` remain the temporary working sync backend.
 CompanyLedger separates pure logic from Dalamud and FFXIV memory readers:
 
 - `src/CompanyLedger.Core` — Pure `.NET 10` library with zero Dalamud, ImGui, or FFXIV client
-  dependencies. Holds models, Gil delta tracking (`ChestDeltaTracker`), salvage valuation
-  (`SalvageValuation`), submarine formatting (`SubmarineFormatter`), pre-filled Google Form URL
-  generation (`FormUrlBuilder`), Discord embed payloads (`DiscordWebhookPayloadBuilder`), and HTTP
-  sync (`SyncClient`). Put all new testable business logic, parsers, local ledger models, and API
-  clients here.
+  dependencies. Holds models (`StorageMode`), standalone PC-local history storage
+  (`LocalLedgerStore`), `CompanyLedger-Server` client (`ServerSyncClient`), Gil delta tracking
+  (`ChestDeltaTracker`), salvage valuation (`SalvageValuation`), submarine formatting
+  (`SubmarineFormatter`), pre-filled Google Form URL generation (`FormUrlBuilder`), Discord embed
+  payloads (`DiscordWebhookPayloadBuilder`), and webhook/Apps Script HTTP sync (`SyncClient`). Put
+  all new testable business logic, parsers, local ledger models, and API clients here.
 - `src/CompanyLedger` — Dalamud API 15 plugin shell (`net10.0-windows7.0`, `win-x64`). Reads live
   game memory in `Game/CompanyChestReader.cs` and `Game/WorkshopSubmersibleReader.cs`, polls
   safely in `Game/TrackerService.cs`, persists local snapshots in `Configuration.cs`, and renders
