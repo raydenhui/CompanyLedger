@@ -10,7 +10,6 @@ public sealed class MainWindow : Window
     [
         "Standalone (PC Local)",
         "CompanyLedger-Server (Shared)",
-        "Google Sheets (Temporary)",
     ];
 
     private static readonly string[] IncomeCategories =
@@ -32,7 +31,6 @@ public sealed class MainWindow : Window
     private readonly IDalamudPluginInterface _pluginInterface;
     private readonly Configuration _config;
     private readonly TrackerService _tracker;
-    private readonly SyncClient _syncClient;
     private readonly ServerSyncClient _serverClient;
     private readonly LocalLedgerStore _localStore;
 
@@ -63,7 +61,6 @@ public sealed class MainWindow : Window
         IDalamudPluginInterface pluginInterface,
         Configuration config,
         TrackerService tracker,
-        SyncClient syncClient,
         ServerSyncClient serverClient,
         LocalLedgerStore localStore)
         : base("CompanyLedger — FC Finance & Submersibles###CompanyLedgerMain")
@@ -71,7 +68,6 @@ public sealed class MainWindow : Window
         _pluginInterface = pluginInterface;
         _config = config;
         _tracker = tracker;
-        _syncClient = syncClient;
         _serverClient = serverClient;
         _localStore = localStore;
 
@@ -126,7 +122,8 @@ public sealed class MainWindow : Window
     private void DrawHeaderBar()
     {
         var fc = _config.LastFcInfo;
-        var modeTag = SyncModeLabels[(int)_config.SyncMode];
+        var modeIdx = Math.Clamp((int)_config.SyncMode, 0, SyncModeLabels.Length - 1);
+        var modeTag = SyncModeLabels[modeIdx];
         var fcLabel = fc is not null
             ? $"{fc.Name} (Rank {fc.Rank} · {fc.OnlineMembers}/{fc.TotalMembers} online) · [{modeTag}]"
             : $"Free Company info unavailable · [{modeTag}]";
@@ -141,12 +138,6 @@ public sealed class MainWindow : Window
             ImGui.SameLine();
             if (ImGui.SmallButton("Open Web UI"))
                 OpenExternalUrl(_config.ServerUrl.Trim().TrimEnd('/'));
-        }
-        else if (_config.SyncMode == StorageMode.GoogleSheetsTemporary && !string.IsNullOrWhiteSpace(_config.SheetUrl))
-        {
-            ImGui.SameLine();
-            if (ImGui.SmallButton("Open Google Sheet"))
-                OpenExternalUrl(_config.SheetUrl);
         }
 
         if (!string.IsNullOrEmpty(_statusMessage))
@@ -191,43 +182,12 @@ public sealed class MainWindow : Window
             if (ImGui.Button("Record Local Audit"))
                 RecordLocalAudit(chest!);
         }
-        else if (_config.SyncMode == StorageMode.GoogleSheetsTemporary)
-        {
-            if (ImGui.Button("Sync Audit to Google Sheet"))
-                SendAuditToAppsScript(chest!);
-            ImGui.SameLine();
-            if (ImGui.Button("Record Local Audit"))
-                RecordLocalAudit(chest!);
-        }
         else
         {
             if (ImGui.Button("Record Local Audit"))
                 RecordLocalAudit(chest!);
         }
-
-        if (!string.IsNullOrWhiteSpace(_config.DiscordWebhookUrl))
-        {
-            ImGui.SameLine();
-            if (ImGui.Button("Post Chest Snapshot to Discord"))
-                SendAuditToDiscord(chest!);
-        }
         ImGui.EndDisabled();
-
-        if (_config.SyncMode == StorageMode.GoogleSheetsTemporary && chest is not null)
-        {
-            ImGui.SameLine();
-            if (ImGui.Button("Open Pre-filled Audit Note in Form"))
-            {
-                var draft = new FinanceTransactionDraft(
-                    Kind: TransactionKind.Income,
-                    MemberName: _tracker.CurrentCharacterName,
-                    Category: "Others",
-                    DateIso: DateTimeOffset.Now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
-                    AmountGil: 0,
-                    Details: $"In-game Chest Gil check: {chest.Gil:N0}");
-                OpenExternalUrl(FormUrlBuilder.BuildPrefilledUrl(_config.FormBaseUrl, _config.FormFields, draft));
-            }
-        }
 
         ImGui.Separator();
         ImGui.TextUnformatted("Session & Recent Company Chest Gil Deltas:");
@@ -275,17 +235,6 @@ public sealed class MainWindow : Window
                     if (ImGui.SmallButton($"Sync to Server##{i}"))
                         SendDeltaToServer(d);
                 }
-                else if (_config.SyncMode == StorageMode.GoogleSheetsTemporary)
-                {
-                    if (ImGui.SmallButton($"Pre-fill Form##{i}"))
-                    {
-                        var url = FormUrlBuilder.BuildPrefilledUrl(
-                            _config.FormBaseUrl,
-                            _config.FormFields,
-                            new FinanceTransactionDraft(kind, _tracker.CurrentCharacterName, cat, dateIso, absAmount, Details: details));
-                        OpenExternalUrl(url);
-                    }
-                }
                 else
                 {
                     if (ImGui.SmallButton($"Save Local##{i}"))
@@ -313,11 +262,6 @@ public sealed class MainWindow : Window
             if (ImGui.Button("Sync Fleet & Voyages to Server"))
                 SendSubmarinesToServer();
         }
-        else if (_config.SyncMode == StorageMode.GoogleSheetsTemporary)
-        {
-            if (ImGui.Button("Sync Fleet & Stock to Sheet"))
-                SendSubmarinesToAppsScript();
-        }
         else
         {
             if (ImGui.Button("Save Voyages Locally"))
@@ -325,13 +269,6 @@ public sealed class MainWindow : Window
                 var added = _localStore.RecordSubmarineVoyages(subs);
                 SetStatus($"Recorded {added} new voyage(s) in local history.", false);
             }
-        }
-
-        if (!string.IsNullOrWhiteSpace(_config.DiscordWebhookUrl))
-        {
-            ImGui.SameLine();
-            if (ImGui.Button("Post Fleet to Discord"))
-                SendFleetToDiscord();
         }
         ImGui.EndDisabled();
 
@@ -410,11 +347,6 @@ public sealed class MainWindow : Window
                 if (ImGui.Button("Log Salvage Income to Server"))
                     SendTransactionToServer(draft);
             }
-            else if (_config.SyncMode == StorageMode.GoogleSheetsTemporary)
-            {
-                if (ImGui.Button("Log Salvage Income in Google Form"))
-                    OpenExternalUrl(FormUrlBuilder.BuildPrefilledUrl(_config.FormBaseUrl, _config.FormFields, draft));
-            }
             else
             {
                 if (ImGui.Button("Log Salvage Income Locally"))
@@ -488,19 +420,6 @@ public sealed class MainWindow : Window
             _logDetails = string.Empty;
         }
         ImGui.EndDisabled();
-
-        if (_config.SyncMode == StorageMode.GoogleSheetsTemporary)
-        {
-            ImGui.SameLine();
-            if (ImGui.Button("Open Pre-filled Google Form"))
-                OpenExternalUrl(FormUrlBuilder.BuildPrefilledUrl(_config.FormBaseUrl, _config.FormFields, draft));
-
-            ImGui.SameLine();
-            ImGui.BeginDisabled(_syncBusy || !parsedOk || string.IsNullOrWhiteSpace(_config.AppsScriptWebAppUrl));
-            if (ImGui.Button("Submit via Apps Script"))
-                SendTransactionToAppsScript(draft);
-            ImGui.EndDisabled();
-        }
 
         if (!parsedOk)
             ImGui.TextDisabled("Enter a positive integer Gil amount (for example: 450000).");
@@ -710,7 +629,7 @@ public sealed class MainWindow : Window
     {
         var changed = false;
 
-        var modeIdx = (int)_config.SyncMode;
+        var modeIdx = Math.Clamp((int)_config.SyncMode, 0, SyncModeLabels.Length - 1);
         if (ImGui.Combo("Storage & Sync Mode", ref modeIdx, SyncModeLabels, SyncModeLabels.Length))
         {
             _config.SyncMode = (StorageMode)modeIdx;
@@ -770,87 +689,6 @@ public sealed class MainWindow : Window
                 });
             }
             ImGui.EndDisabled();
-        }
-        else if (_config.SyncMode == StorageMode.GoogleSheetsTemporary)
-        {
-            ImGui.Separator();
-            ImGui.TextUnformatted("Temporary Google Sheets & Forms Settings:");
-
-            var sheetUrl = _config.SheetUrl;
-            if (ImGui.InputText("Google Sheet URL", ref sheetUrl, 512))
-            {
-                _config.SheetUrl = sheetUrl;
-                changed = true;
-            }
-
-            var formUrl = _config.FormBaseUrl;
-            if (ImGui.InputText("Google Form View URL", ref formUrl, 512))
-            {
-                _config.FormBaseUrl = formUrl;
-                changed = true;
-            }
-
-            if (ImGui.SmallButton("Load Astrovalian Form Preset"))
-            {
-                _config.FormBaseUrl = FormUrlBuilder.DefaultAstrovalianFormUrl;
-                _config.FormFields = FormFieldMapping.AstrovalianDefaults();
-                changed = true;
-            }
-
-            var scriptUrl = _config.AppsScriptWebAppUrl;
-            if (ImGui.InputText("Apps Script Web App URL", ref scriptUrl, 512))
-            {
-                _config.AppsScriptWebAppUrl = scriptUrl;
-                changed = true;
-            }
-
-            var token = _config.AppsScriptToken;
-            if (ImGui.InputText("Apps Script Sync Token", ref token, 256, ImGuiInputTextFlags.Password))
-            {
-                _config.AppsScriptToken = token;
-                changed = true;
-            }
-
-            ImGui.BeginDisabled(_syncBusy || string.IsNullOrWhiteSpace(_config.AppsScriptWebAppUrl));
-            if (ImGui.Button("Test Apps Script Connection"))
-            {
-                RunAsyncSync(() => _syncClient.PostAppsScriptAsync(
-                    _config.AppsScriptWebAppUrl,
-                    new { action = "ping", token = _config.AppsScriptToken }));
-            }
-            ImGui.EndDisabled();
-        }
-
-        ImGui.Separator();
-        ImGui.TextUnformatted("Discord Webhook Alerts (optional, works in any mode):");
-
-        var webhook = _config.DiscordWebhookUrl;
-        if (ImGui.InputText("Discord Webhook URL", ref webhook, 512, ImGuiInputTextFlags.Password))
-        {
-            _config.DiscordWebhookUrl = webhook;
-            changed = true;
-        }
-
-        var notifyDelta = _config.NotifyOnChestGilDelta;
-        if (ImGui.Checkbox("Auto-notify Discord on Chest Gil change", ref notifyDelta))
-        {
-            _config.NotifyOnChestGilDelta = notifyDelta;
-            changed = true;
-        }
-
-        var minDelta = (int)Math.Clamp(_config.MinGilDeltaToNotify, 0, int.MaxValue);
-        ImGui.SetNextItemWidth(160f);
-        if (ImGui.InputInt("Min Gil delta to alert", ref minDelta))
-        {
-            _config.MinGilDeltaToNotify = Math.Max(0, minDelta);
-            changed = true;
-        }
-
-        var notifySubs = _config.NotifyOnSubmarineReturn;
-        if (ImGui.Checkbox("Auto-notify Discord when a Submersible returns", ref notifySubs))
-        {
-            _config.NotifyOnSubmarineReturn = notifySubs;
-            changed = true;
         }
 
         if (changed)
@@ -923,83 +761,6 @@ public sealed class MainWindow : Window
             NoInterestDays: draft.NoInterestDays,
             Details: draft.Details);
         RunAsyncSync(() => _serverClient.PostTransactionAsync(_config.ServerUrl, _config.ServerApiKey, req));
-    }
-
-    private void SendAuditToAppsScript(ChestSnapshot chest)
-    {
-        var payload = new AppsScriptAuditPayload(
-            Action: "audit",
-            Token: _config.AppsScriptToken,
-            Date: DateTimeOffset.Now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
-            AuditedBy: _tracker.CurrentCharacterName,
-            ActualGil: chest.Gil,
-            Notes: _auditNotes.Trim());
-        RunAsyncSync(() => _syncClient.PostAppsScriptAsync(_config.AppsScriptWebAppUrl, payload));
-    }
-
-    private void SendAuditToDiscord(ChestSnapshot chest)
-    {
-        var json = DiscordWebhookPayloadBuilder.BuildAuditWebhook(
-            _config.LastFcInfo?.Name ?? string.Empty,
-            chest,
-            _tracker.CurrentCharacterName,
-            _auditNotes);
-        RunAsyncSync(() => _syncClient.PostDiscordWebhookAsync(_config.DiscordWebhookUrl, json));
-    }
-
-    private void SendSubmarinesToAppsScript()
-    {
-        var now = DateTimeOffset.UtcNow;
-        var rows = _config.CachedSubmarines.Select(s =>
-        {
-            var (_, status) = SubmarineFormatter.FormatReturnStatus(s.ReturnTimeUnix, now);
-            return new AppsScriptSubmarineRow(
-                Slot: s.SlotIndex,
-                Name: s.Name,
-                Rank: s.Rank,
-                Build: s.BuildCode,
-                Route: s.RouteCode,
-                Status: status,
-                EstGilPerCycle: s.SalvagedAccessoriesGil > 0 ? s.SalvagedAccessoriesGil : null,
-                Notes: $"R{s.Rank} · Salvage {s.SalvagedAccessoriesGil:N0}");
-        }).ToList();
-
-        var chest = _config.LastChest;
-        var payload = new AppsScriptSubmarinesPayload(
-            Action: "submarines",
-            Token: _config.AppsScriptToken,
-            Fleet: rows,
-            MrmStock: chest?.TotalMrm ?? 0,
-            CeruleumTanks: chest?.TotalCeruleum ?? 0,
-            CheckedDate: DateTimeOffset.Now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
-            CheckedBy: _tracker.CurrentCharacterName);
-
-        RunAsyncSync(() => _syncClient.PostAppsScriptAsync(_config.AppsScriptWebAppUrl, payload));
-    }
-
-    private void SendFleetToDiscord()
-    {
-        var json = DiscordWebhookPayloadBuilder.BuildFleetSummaryWebhook(
-            _config.LastFcInfo?.Name ?? string.Empty,
-            _config.CachedSubmarines,
-            _config.LastChest,
-            DateTimeOffset.UtcNow);
-        RunAsyncSync(() => _syncClient.PostDiscordWebhookAsync(_config.DiscordWebhookUrl, json));
-    }
-
-    private void SendTransactionToAppsScript(FinanceTransactionDraft draft)
-    {
-        var payload = new AppsScriptTransactionPayload(
-            Action: "transaction",
-            Token: _config.AppsScriptToken,
-            Kind: draft.Kind.ToString(),
-            Member: draft.MemberName,
-            Category: draft.Category,
-            Date: draft.DateIso,
-            Amount: draft.AmountGil,
-            NoInterestDays: draft.NoInterestDays,
-            Details: draft.Details);
-        RunAsyncSync(() => _syncClient.PostAppsScriptAsync(_config.AppsScriptWebAppUrl, payload));
     }
 
     private void SetStatus(string message, bool isError)

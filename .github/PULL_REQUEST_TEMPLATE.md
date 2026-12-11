@@ -12,4 +12,4 @@
 - [ ] Added or updated xUnit tests in `tests/CompanyLedger.Tests/` for pure logic in `CompanyLedger.Core`
 - [ ] Updated `MINIMUM_TESTS` in `.github/workflows/ci.yml` if tests were added
 - [ ] Updated `docs/architecture.md`, `docs/clientstructs.md`, `docs/testing.md`, and/or `README.md` if behavior or setup changed
-- [ ] Verified no personal URLs, webhook secrets, or `SYNC_TOKEN` values are committed
+- [ ] Verified no personal URLs, personal identifiers, or server API keys are committed

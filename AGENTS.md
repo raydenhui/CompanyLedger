@@ -17,9 +17,6 @@ The project targets two ways players and Free Companies manage their data:
 2. **Standalone PC-local mode.** Players who do not want a server run only the Dalamud plugin,
    which still reads live game data and saves chest, delta, and voyage history locally on their PC.
 
-While `CompanyLedger-Server` is being built, Google Sheets, pre-filled Google Forms, Discord
-webhooks, and `apps-script/Code.gs` remain the temporary working sync backend.
-
 ## Architecture
 
 CompanyLedger separates pure logic from Dalamud and FFXIV memory readers:
@@ -27,17 +24,13 @@ CompanyLedger separates pure logic from Dalamud and FFXIV memory readers:
 - `src/CompanyLedger.Core` — Pure `.NET 10` library with zero Dalamud, ImGui, or FFXIV client
   dependencies. Holds models (`StorageMode`), standalone PC-local history storage
   (`LocalLedgerStore`), `CompanyLedger-Server` client (`ServerSyncClient`), Gil delta tracking
-  (`ChestDeltaTracker`), salvage valuation (`SalvageValuation`), submarine formatting
-  (`SubmarineFormatter`), pre-filled Google Form URL generation (`FormUrlBuilder`), Discord embed
-  payloads (`DiscordWebhookPayloadBuilder`), and webhook/Apps Script HTTP sync (`SyncClient`). Put
-  all new testable business logic, parsers, local ledger models, and API clients here.
+  (`ChestDeltaTracker`), salvage valuation (`SalvageValuation`), and submarine formatting
+  (`SubmarineFormatter`). Put all new testable business logic, parsers, local ledger models, and
+  API clients here.
 - `src/CompanyLedger` — Dalamud API 15 plugin shell (`net10.0-windows7.0`, `win-x64`). Reads live
   game memory in `Game/CompanyChestReader.cs` and `Game/WorkshopSubmersibleReader.cs`, polls
   safely in `Game/TrackerService.cs`, persists local snapshots in `Configuration.cs`, and renders
   the ImGui interface in `UI/MainWindow.cs`.
-- `apps-script/Code.gs` — Temporary Google Apps Script Web App bridge writing only unprotected input
-  cells in Google Sheets (`Overview!B58:D58, H58`, `Submarines!B11:H14`, `A19`, `C19:F19`, and
-  27-column rows in `FormRecord(Current)`).
 - `tests/CompanyLedger.Tests` — Offline xUnit suite targeting `CompanyLedger.Core`.
 
 Read [docs/architecture.md](docs/architecture.md) for the file map, data flow, and dual-mode design.
@@ -62,7 +55,7 @@ pwsh -File scripts/Build.ps1
 pwsh -File scripts/Test.ps1
 
 # Run a filtered subset of tests
-pwsh -File scripts/Test.ps1 -Filter "FullyQualifiedName~FormUrlBuilder"
+pwsh -File scripts/Test.ps1 -Filter "FullyQualifiedName~LocalLedgerStore"
 
 # Build Debug and link into a Dalamud devPlugins folder for in-game testing
 pwsh -File scripts/Deploy-DevPlugin.ps1 -DevPluginPath <dev-plugin-folder>
@@ -119,7 +112,7 @@ Commit messages use Conventional Commits:
 ```
 
 Types in use: `feat`, `fix`, `docs`, `test`, `refactor`, `chore`, `perf`. Scope is the area (`core`,
-`plugin`, `ui`, `apps-script`, `scripts`, `ci`, `repo`).
+`plugin`, `ui`, `scripts`, `ci`, `repo`).
 
 Never force-push to `main`. Never commit directly to `main`.
 
@@ -155,9 +148,9 @@ checklist.
 - Guard `IFramework.Update` callbacks (`TrackerService.Poll`) with `try/catch` and throttle heavy
   reads (`PollInterval` is 1 second; config saves throttle to every 15 seconds) so exceptions never
   escape into the game frame.
-- Run all HTTP sync calls (`SyncClient`) asynchronously off the game framework thread (`Task.Run`
-  with explicit error capture). Never block the main UI thread on network I/O.
-- Never log Discord webhook URLs, Apps Script `SYNC_TOKEN` values, or future server API tokens.
+- Run all HTTP sync calls (`ServerSyncClient`) asynchronously off the game framework thread
+  (`Task.Run` with explicit error capture). Never block the main UI thread on network I/O.
+- Never log `CompanyLedger-Server` API tokens or personal identifiers.
 
 ## Writing
 
@@ -180,7 +173,7 @@ plugin behavior, configuration, or sync endpoints change.
   memory readers, config schema, or sync behavior.
 - Keep `src/CompanyLedger/packages.lock.json` in sync if NuGet references change (`Dalamud.NET.SDK`
   uses it during builds).
-- Redact webhooks, `SYNC_TOKEN`, and API keys in logs, screenshots, and PR bodies.
+- Redact server API keys and personal identifiers in logs, screenshots, and PR bodies.
 
 **Never**
 
@@ -207,8 +200,5 @@ add abstractions for speculative future needs. Keep refactors local to the task.
   `PriceLow >= 1000` Gil so valuation works identically across EN/JA/DE/FR clients without hardcoded
   localized item names. Non-accessory high-vendor items (if added to voyage tables later) would also
   be counted under this threshold.
-- **Sheets schema coupling.** `FormUrlBuilder` and `apps-script/Code.gs` rely on fixed Google Form
-  entry IDs and fixed cell/column positions in the Astrovalian Google Sheet template until
-  `CompanyLedger-Server` and standalone local history storage replace them.
 - **Windows target.** The Dalamud plugin assembly targets `net10.0-windows7.0` (`win-x64`) because
   FFXIV and Dalamud run on Windows (or Wine/Proton on Linux).

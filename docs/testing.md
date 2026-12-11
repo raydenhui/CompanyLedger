@@ -8,10 +8,10 @@ FFXIV memory integrations in `CompanyLedger`.
 Put all pure logic tests in `tests/CompanyLedger.Tests/` using xUnit.
 
 - **Naming**: Name tests `Method_Behaviour_WhenCondition` (or use descriptive `[Theory]` cases).
-- **No mocking of static helpers**: Call pure helpers such as `SubmarineFormatter`,
-  `SalvageValuation`, and `FormUrlBuilder` directly.
-- **HTTP client tests**: Test `SyncClient` using an in-memory fake `HttpMessageHandler` so tests stay
-  fast and offline.
+- **No mocking of static helpers**: Call pure helpers such as `SubmarineFormatter` and
+  `SalvageValuation` directly.
+- **HTTP client tests**: Test `ServerSyncClient` using an in-memory fake `HttpMessageHandler` so
+  tests stay fast and offline.
 - **Specific assertions**: Assert exact output strings, JSON fields, and status values instead of only
   checking non-null results.
 
@@ -33,8 +33,8 @@ GitHub Actions (`.github/workflows/ci.yml`) runs on every push to `main` and eve
 `windows-latest`:
 
 1. Downloads Dalamud API 15 libraries via `scripts/Get-DalamudLib.ps1`.
-2. Validates `pluginmaster.json`, `src/CompanyLedger/CompanyLedger.json`, all `scripts/*.ps1`
-   PowerShell syntax, and `apps-script/Code.gs` JavaScript syntax.
+2. Validates `pluginmaster.json`, `src/CompanyLedger/CompanyLedger.json`, and all `scripts/*.ps1`
+   PowerShell syntax.
 3. Builds `CompanyLedger.sln` in `Release`.
 4. Runs `CompanyLedger.Tests` (`--no-build`), enforces the `MINIMUM_TESTS` count floor, and uploads
    `.trx` test results.
@@ -87,7 +87,6 @@ Include a filled-in checklist in the pull request body:
 4. Quick Log, History & sync modes:
    - In **Standalone (PC Local)** mode, log a transaction in `Quick Log`, record a local audit in `Dashboard`, and confirm entries appear in `History` (`Transactions`, `Audits`, `Voyages & Routes`) and survive plugin reload.
    - In **CompanyLedger-Server (Shared)** mode, click `Test Server Connection`, run `Sync Audit to Server` and `Sync Fleet & Voyages to Server`, and confirm entries appear in the Web UI with zero leaked API keys in `dalamud.log`.
-   - In **Google Sheets (Temporary)** mode, test `Open Pre-filled Google Form`, `Post Chest Snapshot to Discord`, and `Test Apps Script Connection`.
 
 **If it fails**
 - Chest stuck on `CACHED`: confirm the player actually opened the Company Chest tab in game during this session.

@@ -10,18 +10,18 @@ public sealed class ChestDeltaTrackerTests
         var tracker = new ChestDeltaTracker(maxHistory: 3);
         var t0 = DateTimeOffset.FromUnixTimeSeconds(1_700_000_000);
 
-        Assert.Null(tracker.Observe(24_814_682, t0));
-        Assert.Null(tracker.Observe(24_814_682, t0.AddSeconds(5)));
+        Assert.Null(tracker.Observe(12_500_000, t0));
+        Assert.Null(tracker.Observe(12_500_000, t0.AddSeconds(5)));
 
-        var d1 = tracker.Observe(25_264_682, t0.AddSeconds(10));
+        var d1 = tracker.Observe(12_950_000, t0.AddSeconds(10));
         Assert.NotNull(d1);
         Assert.Equal(450_000, d1!.Delta);
-        Assert.Equal(24_814_682u, d1.PreviousGil);
-        Assert.Equal(25_264_682u, d1.NewGil);
+        Assert.Equal(12_500_000u, d1.PreviousGil);
+        Assert.Equal(12_950_000u, d1.NewGil);
 
-        var d2 = tracker.Observe(24_000_000, t0.AddSeconds(20));
+        var d2 = tracker.Observe(12_000_000, t0.AddSeconds(20));
         Assert.NotNull(d2);
-        Assert.Equal(-1_264_682, d2!.Delta);
+        Assert.Equal(-950_000, d2!.Delta);
 
         // Newest first
         Assert.Equal(2, tracker.History.Count);

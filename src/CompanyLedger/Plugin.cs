@@ -33,8 +33,10 @@ public sealed class Plugin : IDalamudPlugin
         _chatGui = chatGui;
 
         _configuration = _pluginInterface.GetPluginConfig() as Configuration ?? new Configuration();
+        if (!Enum.IsDefined(_configuration.SyncMode))
+            _configuration.SyncMode = StorageMode.StandaloneLocal;
+
         _httpClient = new HttpClient { Timeout = TimeSpan.FromSeconds(25) };
-        var syncClient = new SyncClient(_httpClient);
         var serverClient = new ServerSyncClient(_httpClient);
         var historyPath = Path.Combine(_pluginInterface.ConfigDirectory.FullName, "history.json");
         _localStore = new LocalLedgerStore(historyPath);
@@ -50,7 +52,6 @@ public sealed class Plugin : IDalamudPlugin
             _configuration,
             chestReader,
             subReader,
-            syncClient,
             serverClient,
             _localStore);
 
@@ -58,7 +59,6 @@ public sealed class Plugin : IDalamudPlugin
             _pluginInterface,
             _configuration,
             _tracker,
-            syncClient,
             serverClient,
             _localStore);
         _windowSystem.AddWindow(_mainWindow);

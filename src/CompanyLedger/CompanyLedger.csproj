@@ -16,7 +16,7 @@
     <Version>0.1.0.0</Version>
     <AssemblyVersion>0.1.0.0</AssemblyVersion>
     <FileVersion>0.1.0.0</FileVersion>
-    <Description>Tracks Free Company Chest Gil, session deltas, consumables, and Submersible fleet/salvage values with Google Sheet &amp; Discord sync.</Description>
+    <Description>Tracks Free Company Chest Gil, session deltas, consumables, and Submersible fleet/salvage values with local storage or self-hosted CompanyLedger-Server sync.</Description>
     <Company>raydenhui</Company>
     <Copyright>raydenhui 2026</Copyright>
     <PackageProjectUrl>https://github.com/raydenhui/CompanyLedger</PackageProjectUrl>
