@@ -23,6 +23,47 @@ jobs:
           dotnet-version: |
             10.0.x
 
+      - name: Validate manifests, scripts, and Apps Script
+        shell: pwsh
+        run: |
+          $rawPm = Get-Content pluginmaster.json -Raw
+          if (-not $rawPm.TrimStart().StartsWith('[')) {
+            throw "pluginmaster.json must stay a JSON array."
+          }
+          $pm = @($rawPm | ConvertFrom-Json)
+          if ($pm.Count -lt 1) { throw "pluginmaster.json must contain at least one plugin entry." }
+          $entry = $pm[0]
+          foreach ($k in @('Author', 'Name', 'InternalName', 'AssemblyVersion', 'DalamudApiLevel', 'DownloadLinkInstall', 'DownloadLinkUpdate')) {
+            if ([string]::IsNullOrWhiteSpace([string]$entry.$k)) { throw "pluginmaster.json missing required field: $k" }
+          }
+          if ($entry.InternalName -ne 'CompanyLedger') { throw "pluginmaster.json InternalName mismatch: $($entry.InternalName)" }
+          if ([string]$entry.DalamudApiLevel -ne '15') { throw "pluginmaster.json DalamudApiLevel must be 15, got $($entry.DalamudApiLevel)" }
+
+          [xml]$csproj = Get-Content src/CompanyLedger/CompanyLedger.csproj -Raw
+          $asmVer = [string]($csproj.Project.PropertyGroup.AssemblyVersion | Select-Object -First 1)
+          if ($entry.AssemblyVersion -ne $asmVer) {
+            throw "pluginmaster.json AssemblyVersion ($($entry.AssemblyVersion)) does not match csproj AssemblyVersion ($asmVer)."
+          }
+
+          $pluginJson = Get-Content src/CompanyLedger/CompanyLedger.json -Raw | ConvertFrom-Json
+          if ($pluginJson.InternalName -ne 'CompanyLedger') { throw "CompanyLedger.json InternalName mismatch." }
+          if ($pluginJson.Author -ne 'raydenhui') { throw "CompanyLedger.json Author mismatch." }
+          if ($pluginJson.RepoUrl -ne 'https://github.com/raydenhui/CompanyLedger') { throw "CompanyLedger.json RepoUrl mismatch." }
+
+          foreach ($script in Get-ChildItem -Path scripts -Filter '*.ps1') {
+            $tokens = $null
+            $errors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($script.FullName, [ref]$tokens, [ref]$errors)
+            if ($errors -and $errors.Count -gt 0) {
+              $msg = ($errors | ForEach-Object { $_.ToString() }) -join "`n"
+              throw "PowerShell syntax error in $($script.Name):`n$msg"
+            }
+          }
+
+          node -e "const fs=require('fs'), vm=require('vm'); new vm.Script(fs.readFileSync('apps-script/Code.gs','utf8'), {filename:'Code.gs'}); console.log('Code.gs syntax OK');"
+          if ($LASTEXITCODE -ne 0) { throw "Apps Script Code.gs syntax check failed." }
+          Write-Host "Validated manifests, PowerShell scripts, and Code.gs."
+
       - name: Install Dalamud libraries
         shell: pwsh
         run: ./scripts/Get-DalamudLib.ps1 -Destination "$env:RUNNER_TEMP/dalamud-lib"
@@ -45,7 +86,7 @@ jobs:
       - name: Verify test floor and package contents
         shell: pwsh
         env:
-          MINIMUM_TESTS: 30
+          MINIMUM_TESTS: 33
         run: |
           $results = Get-ChildItem TestResults -Recurse -Filter *.trx
           if (-not $results) { throw "No test results were produced." }

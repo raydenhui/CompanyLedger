@@ -1,0 +1,48 @@
+name: Bug report
+description: Report a bug, unexpected behavior, or sync problem in CompanyLedger
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Usage mode
+      options:
+        - "Standalone plugin (PC local)"
+        - "Google Sheet / Form / Apps Script (temporary)"
+        - "Discord Webhook alerts"
+        - "CompanyLedger-Server (self-hosted)"
+    validations:
+      required: true
+
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened & steps to reproduce
+      description: Describe the issue and the steps or `/cledger` action that triggered it.
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: CompanyLedger version, Dalamud API level, client language, and OS.
+      placeholder: "e.g. CompanyLedger 0.1.0, Dalamud API 15, EN client, Windows 11"
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or screenshots (optional)
+      description: >
+        Paste relevant lines from `dalamud.log` or attach screenshots. Always redact Discord webhook
+        URLs, Apps Script Web App URLs, `SYNC_TOKEN`, and server API keys before posting.
