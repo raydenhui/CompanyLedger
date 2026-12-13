@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace CompanyLedger.Core;
 
@@ -54,6 +55,15 @@ public sealed record LocalStockSnapshot(
     public int FullRepairCyclesLeft => TotalMrm / ItemIds.RepairsPerFullCycle;
 }
 
+public sealed record LocalObservedDelta(
+    long Id,
+    DateTimeOffset ObservedAtUtc,
+    long PreviousGil,
+    long NewGil,
+    long DeltaGil,
+    string ObservedBy,
+    bool Linked);
+
 public sealed record RouteSalvageSummary(
     string RouteCode,
     int Voyages,
@@ -89,6 +99,7 @@ public sealed class LocalLedgerData
     public List<LocalTransactionRecord> Transactions { get; set; } = [];
     public List<LocalVoyageRecord> Voyages { get; set; } = [];
     public List<LocalStockSnapshot> StockHistory { get; set; } = [];
+    public List<LocalObservedDelta> ObservedDeltas { get; set; } = [];
 }
 
 /// <summary>
@@ -97,6 +108,11 @@ public sealed class LocalLedgerData
 public sealed class LocalLedgerStore
 {
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
+    private static readonly JsonSerializerOptions BackupJsonOptions = new()
+    {
+        WriteIndented = true,
+        Converters = { new JsonStringEnumConverter() },
+    };
 
     private readonly string? _filePath;
     private readonly Lock _gate = new();
@@ -140,6 +156,56 @@ public sealed class LocalLedgerStore
     {
         lock (_gate)
             return [.. _data.StockHistory];
+    }
+
+    public IReadOnlyList<LocalObservedDelta> GetObservedDeltas()
+    {
+        lock (_gate)
+            return [.. _data.ObservedDeltas];
+    }
+
+    public LocalObservedDelta? RecordObservedDelta(
+        long previousGil,
+        long newGil,
+        string observedBy,
+        DateTimeOffset? nowUtc = null)
+    {
+        var deltaGil = newGil - previousGil;
+        if (deltaGil == 0)
+            return null;
+
+        var utc = nowUtc ?? DateTimeOffset.UtcNow;
+        var actor = string.IsNullOrWhiteSpace(observedBy) ? "Player" : observedBy.Trim();
+        lock (_gate)
+        {
+            var rec = new LocalObservedDelta(
+                Id: _data.NextId++,
+                ObservedAtUtc: utc,
+                PreviousGil: previousGil,
+                NewGil: newGil,
+                DeltaGil: deltaGil,
+                ObservedBy: actor,
+                Linked: false);
+            _data.ObservedDeltas.Insert(0, rec);
+            if (_data.ObservedDeltas.Count > 200)
+                _data.ObservedDeltas.RemoveRange(200, _data.ObservedDeltas.Count - 200);
+            SaveToDisk();
+            return rec;
+        }
+    }
+
+    public bool MarkDeltaLinked(long id)
+    {
+        lock (_gate)
+        {
+            var idx = _data.ObservedDeltas.FindIndex(d => d.Id == id);
+            if (idx < 0 || _data.ObservedDeltas[idx].Linked)
+                return false;
+
+            _data.ObservedDeltas[idx] = _data.ObservedDeltas[idx] with { Linked = true };
+            SaveToDisk();
+            return true;
+        }
     }
 
     public LocalTransactionRecord AddTransaction(
@@ -441,6 +507,24 @@ public sealed class LocalLedgerStore
                     .AppendLine(CsvEscape(t.CreatedAtUtc.ToString("O", CultureInfo.InvariantCulture)));
             }
             return sb.ToString();
+        }
+    }
+
+    /// <summary>
+    /// Exports standalone local history as JSON matching CompanyLedger-Server's POST /api/v1/import/local-json schema.
+    /// </summary>
+    public string ExportBackupJson()
+    {
+        lock (_gate)
+        {
+            var payload = new
+            {
+                Transactions = _data.Transactions.OrderBy(static x => x.TxDate, StringComparer.Ordinal).ThenBy(static x => x.Id).ToList(),
+                Audits = _data.Audits.OrderBy(static a => a.AuditedAtUtc).ToList(),
+                Voyages = _data.Voyages.OrderBy(static v => v.CompletedAtUtc).ToList(),
+                StockHistory = _data.StockHistory.OrderBy(static s => s.CapturedAtUtc).ToList(),
+            };
+            return JsonSerializer.Serialize(payload, BackupJsonOptions);
         }
     }
 

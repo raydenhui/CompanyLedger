@@ -9,7 +9,7 @@ public sealed class MainWindow : Window
     private static readonly string[] SyncModeLabels =
     [
         "Standalone (PC Local)",
-        "CompanyLedger-Server (Shared)",
+        "CompanyLedger-Server (Companion)",
     ];
 
     private static readonly string[] IncomeCategories =
@@ -39,7 +39,7 @@ public sealed class MainWindow : Window
     private bool _statusIsError;
     private bool _syncBusy;
 
-    // Quick Log form state
+    // Quick Log form state (Standalone mode)
     private int _txKindIndex = 1; // Income by default
     private int _incomeCategoryIdx;
     private int _expenseCategoryIdx = 2; // Consumables Buying
@@ -48,6 +48,8 @@ public sealed class MainWindow : Window
     private int _logNoInterestDays = 14;
     private string _logDate = DateTimeOffset.Now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
     private string _logDetails = string.Empty;
+    private long _pendingDeltaId;
+    private int _historySubTab;
 
     // Cached local history views refreshed only when LocalLedgerStore.Revision changes.
     private long _cachedLocalRevision = -1;
@@ -56,6 +58,7 @@ public sealed class MainWindow : Window
     private IReadOnlyList<LocalTransactionRecord> _cachedLocalTxs = [];
     private IReadOnlyList<LocalAuditRecord> _cachedLocalAudits = [];
     private IReadOnlyList<LocalVoyageRecord> _cachedLocalVoyages = [];
+    private IReadOnlyList<LocalObservedDelta> _cachedLocalDeltas = [];
 
     public MainWindow(
         IDalamudPluginInterface pluginInterface,
@@ -73,7 +76,7 @@ public sealed class MainWindow : Window
 
         SizeConstraints = new WindowSizeConstraints
         {
-            MinimumSize = new Vector2(720, 480),
+            MinimumSize = new Vector2(680, 440),
             MaximumSize = new Vector2(1440, 1020),
         };
     }
@@ -83,40 +86,62 @@ public sealed class MainWindow : Window
         DrawHeaderBar();
         ImGui.Separator();
 
-        if (ImGui.BeginTabBar("##CompanyLedgerTabs"))
+        if (_config.SyncMode == StorageMode.SelfHostedServer)
+            DrawCompanionTabs();
+        else
+            DrawStandaloneTabs();
+    }
+
+    private void DrawStandaloneTabs()
+    {
+        if (!ImGui.BeginTabBar("##CompanyLedgerStandaloneTabs"))
+            return;
+
+        if (ImGui.BeginTabItem("Overview"))
         {
-            if (ImGui.BeginTabItem("Dashboard"))
-            {
-                DrawDashboardTab();
-                ImGui.EndTabItem();
-            }
-
-            if (ImGui.BeginTabItem("Submarines"))
-            {
-                DrawSubmarinesTab();
-                ImGui.EndTabItem();
-            }
-
-            if (ImGui.BeginTabItem("Quick Log"))
-            {
-                DrawQuickLogTab();
-                ImGui.EndTabItem();
-            }
-
-            if (ImGui.BeginTabItem("History"))
-            {
-                DrawHistoryTab();
-                ImGui.EndTabItem();
-            }
-
-            if (ImGui.BeginTabItem("Settings"))
-            {
-                DrawSettingsTab();
-                ImGui.EndTabItem();
-            }
-
-            ImGui.EndTabBar();
+            DrawStandaloneOverviewTab();
+            ImGui.EndTabItem();
         }
+
+        if (ImGui.BeginTabItem("Log & History"))
+        {
+            DrawStandaloneLogAndHistoryTab();
+            ImGui.EndTabItem();
+        }
+
+        if (ImGui.BeginTabItem("Workshop"))
+        {
+            DrawStandaloneWorkshopTab();
+            ImGui.EndTabItem();
+        }
+
+        if (ImGui.BeginTabItem("Settings"))
+        {
+            DrawSettingsTab();
+            ImGui.EndTabItem();
+        }
+
+        ImGui.EndTabBar();
+    }
+
+    private void DrawCompanionTabs()
+    {
+        if (!ImGui.BeginTabBar("##CompanyLedgerCompanionTabs"))
+            return;
+
+        if (ImGui.BeginTabItem("Companion"))
+        {
+            DrawCompanionMonitorTab();
+            ImGui.EndTabItem();
+        }
+
+        if (ImGui.BeginTabItem("Settings"))
+        {
+            DrawSettingsTab();
+            ImGui.EndTabItem();
+        }
+
+        ImGui.EndTabBar();
     }
 
     private void DrawHeaderBar()
@@ -143,289 +168,13 @@ public sealed class MainWindow : Window
         if (!string.IsNullOrEmpty(_statusMessage))
         {
             var color = _statusIsError
-                ? new Vector4(1f, 0.42f, 0.42f, 1f)
-                : new Vector4(0.42f, 0.92f, 0.56f, 1f);
+                ? new Vector4(0.95f, 0.42f, 0.42f, 1f)
+                : new Vector4(0.45f, 0.90f, 0.55f, 1f);
             ImGui.TextColored(color, _statusMessage);
         }
     }
 
-    private void DrawDashboardTab()
-    {
-        var chest = _config.LastChest;
-        var gilText = chest is not null ? $"{chest.Gil:N0} Gil" : "Open Company Chest once to load";
-        var loadedBadge = _tracker.IsChestGilLoadedNow ? "LIVE" : "CACHED";
-
-        ImGui.TextUnformatted($"Company Chest Gil [{loadedBadge}]: {gilText}");
-        if (chest is not null)
-        {
-            ImGui.SameLine();
-            if (ImGui.SmallButton("Copy Gil"))
-                ImGui.SetClipboardText(chest.Gil.ToString(CultureInfo.InvariantCulture));
-
-            ImGui.TextUnformatted(
-                $"MRM Stock: {chest.TotalMrm:N0} (Chest {chest.ChestMrmCount:N0} + Bag {chest.BagMrmCount:N0}) " +
-                $"→ {chest.FullRepairCyclesLeft} full repair cycle(s)");
-            ImGui.TextUnformatted(
-                $"Ceruleum Tanks: {chest.TotalCeruleum:N0} (Chest {chest.ChestCeruleumCount:N0} + Bag {chest.BagCeruleumCount:N0})");
-        }
-
-        ImGui.Spacing();
-        ImGui.SetNextItemWidth(340f);
-        ImGui.InputText("Audit Notes", ref _auditNotes, 200);
-
-        ImGui.BeginDisabled(_syncBusy || chest is null);
-        if (_config.SyncMode == StorageMode.SelfHostedServer)
-        {
-            if (ImGui.Button("Sync Audit to Server"))
-                SendAuditToServer(chest!);
-            ImGui.SameLine();
-            if (ImGui.Button("Record Local Audit"))
-                RecordLocalAudit(chest!);
-        }
-        else
-        {
-            if (ImGui.Button("Record Local Audit"))
-                RecordLocalAudit(chest!);
-        }
-        ImGui.EndDisabled();
-
-        ImGui.Separator();
-        ImGui.TextUnformatted("Session & Recent Company Chest Gil Deltas:");
-
-        var deltas = _config.RecentGilDeltas;
-        if (deltas.Count == 0)
-        {
-            ImGui.TextDisabled("No Gil changes observed yet.");
-            return;
-        }
-
-        if (ImGui.BeginTable("##DeltasTable", 4, ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg | ImGuiTableFlags.ScrollY, new Vector2(-1, -1)))
-        {
-            ImGui.TableSetupColumn("Time (Local)");
-            ImGui.TableSetupColumn("Delta");
-            ImGui.TableSetupColumn("New Chest Balance");
-            ImGui.TableSetupColumn("Action");
-            ImGui.TableHeadersRow();
-
-            for (var i = 0; i < deltas.Count; i++)
-            {
-                var d = deltas[i];
-                ImGui.TableNextRow();
-                ImGui.TableSetColumnIndex(0);
-                ImGui.TextUnformatted(d.TimestampUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture));
-
-                ImGui.TableSetColumnIndex(1);
-                var col = d.Delta >= 0
-                    ? new Vector4(0.35f, 0.90f, 0.45f, 1f)
-                    : new Vector4(0.95f, 0.40f, 0.40f, 1f);
-                ImGui.TextColored(col, $"{d.Delta:+#,##0;-#,##0;0} Gil");
-
-                ImGui.TableSetColumnIndex(2);
-                ImGui.TextUnformatted($"{d.NewGil:N0} Gil");
-
-                ImGui.TableSetColumnIndex(3);
-                var absAmount = Math.Abs(d.Delta);
-                var kind = d.Delta >= 0 ? TransactionKind.Income : TransactionKind.Expense;
-                var cat = d.Delta >= 0 ? "Market Board / Crafting" : "Consumables Buying";
-                var dateIso = d.TimestampUtc.ToLocalTime().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-                var details = $"Observed Chest delta ({d.Delta:+#,##0;-#,##0;0} Gil)";
-
-                if (_config.SyncMode == StorageMode.SelfHostedServer)
-                {
-                    if (ImGui.SmallButton($"Sync to Server##{i}"))
-                        SendDeltaToServer(d);
-                }
-                else
-                {
-                    if (ImGui.SmallButton($"Save Local##{i}"))
-                    {
-                        _localStore.AddTransaction(
-                            new FinanceTransactionDraft(kind, _tracker.CurrentCharacterName, cat, dateIso, absAmount, Details: details));
-                        SetStatus($"Saved local {kind} ({absAmount:N0} Gil).", false);
-                    }
-                }
-            }
-            ImGui.EndTable();
-        }
-    }
-
-    private void DrawSubmarinesTab()
-    {
-        var subs = _config.CachedSubmarines;
-        var workshopBadge = _tracker.IsInWorkshopNow ? "LIVE IN WORKSHOP" : "CACHED";
-        ImGui.TextUnformatted($"Submersible Fleet [{workshopBadge}]");
-
-        ImGui.SameLine();
-        ImGui.BeginDisabled(_syncBusy || subs.Count == 0);
-        if (_config.SyncMode == StorageMode.SelfHostedServer)
-        {
-            if (ImGui.Button("Sync Fleet & Voyages to Server"))
-                SendSubmarinesToServer();
-        }
-        else
-        {
-            if (ImGui.Button("Save Voyages Locally"))
-            {
-                var added = _localStore.RecordSubmarineVoyages(subs);
-                SetStatus($"Recorded {added} new voyage(s) in local history.", false);
-            }
-        }
-        ImGui.EndDisabled();
-
-        if (subs.Count == 0)
-        {
-            ImGui.Spacing();
-            ImGui.TextDisabled("Enter your FC Company Workshop to read your 4 Submersibles automatically.");
-            return;
-        }
-
-        var now = DateTimeOffset.UtcNow;
-        var totalSalvage = subs.Sum(static s => s.SalvagedAccessoriesGil);
-
-        ImGui.Spacing();
-        if (ImGui.BeginTable("##SubTable", 7, ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg))
-        {
-            ImGui.TableSetupColumn("Slot");
-            ImGui.TableSetupColumn("Name");
-            ImGui.TableSetupColumn("Rank");
-            ImGui.TableSetupColumn("Build");
-            ImGui.TableSetupColumn("Route");
-            ImGui.TableSetupColumn("Status / Timer");
-            ImGui.TableSetupColumn("Last Salvage");
-            ImGui.TableHeadersRow();
-
-            foreach (var sub in subs)
-            {
-                var (ready, statusText) = SubmarineFormatter.FormatReturnStatus(sub.ReturnTimeUnix, now);
-                ImGui.TableNextRow();
-
-                ImGui.TableSetColumnIndex(0);
-                ImGui.TextUnformatted($"Sub {sub.SlotIndex}");
-
-                ImGui.TableSetColumnIndex(1);
-                ImGui.TextUnformatted(sub.Name);
-
-                ImGui.TableSetColumnIndex(2);
-                ImGui.TextUnformatted(sub.Rank.ToString(CultureInfo.InvariantCulture));
-
-                ImGui.TableSetColumnIndex(3);
-                ImGui.TextUnformatted(sub.BuildCode);
-
-                ImGui.TableSetColumnIndex(4);
-                ImGui.TextUnformatted(sub.RouteCode);
-
-                ImGui.TableSetColumnIndex(5);
-                if (ready)
-                    ImGui.TextColored(new Vector4(0.35f, 0.90f, 0.45f, 1f), statusText);
-                else
-                    ImGui.TextUnformatted(statusText);
-
-                ImGui.TableSetColumnIndex(6);
-                ImGui.TextUnformatted(sub.SalvagedAccessoriesGil > 0
-                    ? $"{sub.SalvagedAccessoriesGil:N0} Gil"
-                    : "-");
-            }
-
-            ImGui.EndTable();
-        }
-
-        ImGui.Spacing();
-        ImGui.TextUnformatted($"Total Last-Voyage Salvaged Accessories Value: {totalSalvage:N0} Gil");
-        if (totalSalvage > 0)
-        {
-            ImGui.SameLine();
-            var draft = new FinanceTransactionDraft(
-                Kind: TransactionKind.Income,
-                MemberName: _tracker.CurrentCharacterName,
-                Category: "Submarine / Workshop",
-                DateIso: DateTimeOffset.Now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
-                AmountGil: totalSalvage,
-                Details: $"Submersible salvaged accessories ({subs.Count} subs)");
-
-            if (_config.SyncMode == StorageMode.SelfHostedServer)
-            {
-                if (ImGui.Button("Log Salvage Income to Server"))
-                    SendTransactionToServer(draft);
-            }
-            else
-            {
-                if (ImGui.Button("Log Salvage Income Locally"))
-                {
-                    _localStore.AddTransaction(draft);
-                    SetStatus($"Logged local salvage income ({totalSalvage:N0} Gil).", false);
-                }
-            }
-        }
-    }
-
-    private void DrawQuickLogTab()
-    {
-        ImGui.Combo("Transaction Type", ref _txKindIndex, TransactionKindNames, TransactionKindNames.Length);
-        var kind = (TransactionKind)_txKindIndex;
-
-        if (kind is TransactionKind.Deposit or TransactionKind.Loan or TransactionKind.Repayment)
-        {
-            if (string.IsNullOrEmpty(_logMember))
-                _logMember = _tracker.CurrentCharacterName;
-            ImGui.InputText("Member Name", ref _logMember, 128);
-        }
-        else if (kind == TransactionKind.Income)
-        {
-            ImGui.Combo("Income Category", ref _incomeCategoryIdx, IncomeCategories, IncomeCategories.Length);
-        }
-        else if (kind == TransactionKind.Expense)
-        {
-            ImGui.Combo("Expense Category", ref _expenseCategoryIdx, ExpenseCategories, ExpenseCategories.Length);
-        }
-
-        if (kind == TransactionKind.Loan)
-            ImGui.InputInt("No-Interest Days", ref _logNoInterestDays);
-
-        ImGui.InputText("Date (YYYY-MM-DD)", ref _logDate, 32);
-        ImGui.InputText("Amount (Gil)", ref _logAmountText, 32);
-        ImGui.InputText("Details / Notes", ref _logDetails, 256);
-
-        var parsedOk = long.TryParse(_logAmountText.Replace(",", "").Trim(), out var amount) && amount > 0;
-        var category = kind switch
-        {
-            TransactionKind.Income => IncomeCategories[_incomeCategoryIdx],
-            TransactionKind.Expense => ExpenseCategories[_expenseCategoryIdx],
-            _ => string.Empty,
-        };
-        var draft = new FinanceTransactionDraft(
-            Kind: kind,
-            MemberName: string.IsNullOrWhiteSpace(_logMember) ? _tracker.CurrentCharacterName : _logMember.Trim(),
-            Category: category,
-            DateIso: _logDate,
-            AmountGil: parsedOk ? amount : 0,
-            NoInterestDays: Math.Max(0, _logNoInterestDays),
-            Details: _logDetails);
-
-        ImGui.Spacing();
-        if (_config.SyncMode == StorageMode.SelfHostedServer)
-        {
-            ImGui.BeginDisabled(_syncBusy || !parsedOk || string.IsNullOrWhiteSpace(_config.ServerUrl));
-            if (ImGui.Button("Submit to Server"))
-                SendTransactionToServer(draft);
-            ImGui.EndDisabled();
-            ImGui.SameLine();
-        }
-
-        ImGui.BeginDisabled(!parsedOk);
-        if (ImGui.Button("Save Locally"))
-        {
-            _localStore.AddTransaction(draft);
-            SetStatus($"Saved local {draft.Kind} ({draft.AmountGil:N0} Gil).", false);
-            _logAmountText = string.Empty;
-            _logDetails = string.Empty;
-        }
-        ImGui.EndDisabled();
-
-        if (!parsedOk)
-            ImGui.TextDisabled("Enter a positive integer Gil amount (for example: 450000).");
-    }
-
-    private void EnsureLocalHistoryCache()
+    private void EnsureLocalCache()
     {
         var rev = _localStore.Revision;
         if (rev == _cachedLocalRevision && _cachedOverview is not null && _cachedFleetStats is not null)
@@ -436,51 +185,339 @@ public sealed class MainWindow : Window
         _cachedLocalTxs = _localStore.GetTransactions();
         _cachedLocalAudits = _localStore.GetAudits();
         _cachedLocalVoyages = _localStore.GetVoyages();
+        _cachedLocalDeltas = _localStore.GetObservedDeltas();
         _cachedLocalRevision = rev;
     }
 
-    private void DrawHistoryTab()
+    private void DrawLiveChestSummary(out ChestSnapshot? chest)
     {
-        EnsureLocalHistoryCache();
-        var overview = _cachedOverview!;
-        var fleetStats = _cachedFleetStats!;
+        chest = _config.LastChest;
+        var loadedBadge = _tracker.IsChestGilLoadedNow ? "LIVE" : "CACHED";
+        var gilText = chest is not null ? $"{chest.Gil:N0} Gil" : "Open Company Chest once in-game";
 
-        ImGui.TextUnformatted(
-            $"Local Ledger ({overview.TotalRecords} entries): Chest Balance {overview.ChestBalanceGil:N0} Gil | " +
-            $"Deposits {overview.MemberDepositsGil:N0} | Operating Net {overview.NetOperatingGil:+#,##0;-#,##0;0} | " +
-            $"Sub Net {overview.SubNetGil:+#,##0;-#,##0;0}");
-        ImGui.TextUnformatted(
-            $"Recorded Voyages: {fleetStats.TotalVoyages} | Total Salvage: {fleetStats.TotalSalvagedAccessoriesGil:N0} Gil | " +
-            $"Avg / Voyage: {fleetStats.AverageSalvagePerVoyage:N0} Gil");
-
-        ImGui.SameLine();
-        if (ImGui.SmallButton("Copy CSV"))
+        ImGui.TextUnformatted($"Company Chest Gil [{loadedBadge}]: {gilText}");
+        if (chest is not null)
         {
-            ImGui.SetClipboardText(_localStore.ExportTransactionsCsv());
-            SetStatus("Copied local ledger CSV to clipboard.", false);
+            ImGui.SameLine();
+            if (ImGui.SmallButton("Copy Gil"))
+                ImGui.SetClipboardText(chest.Gil.ToString(CultureInfo.InvariantCulture));
+
+            ImGui.TextUnformatted(
+                $"Magitek Repair Materials: {chest.TotalMrm} ({chest.ChestMrmCount} Chest + {chest.BagMrmCount} Bag) — ~{chest.FullRepairCyclesLeft} full 4-sub repair(s)");
+            ImGui.TextUnformatted(
+                $"Ceruleum Tanks: {chest.TotalCeruleum} ({chest.ChestCeruleumCount} Chest + {chest.BagCeruleumCount} Bag)");
+        }
+    }
+
+    private void DrawCompanionMonitorTab()
+    {
+        DrawLiveChestSummary(out var chest);
+        ImGui.Spacing();
+        ImGui.TextUnformatted("Server Sync Companion");
+
+        var hasServer = !string.IsNullOrWhiteSpace(_config.ServerUrl) && !string.IsNullOrWhiteSpace(_config.ServerApiKey);
+        if (!hasServer)
+        {
+            ImGui.TextColored(new Vector4(0.95f, 0.72f, 0.25f, 1f), "Configure Server URL and plugin_sync API Key under Settings.");
+        }
+        else
+        {
+            var lastSyncTime = _tracker.LastSyncTimeUtc.HasValue
+                ? _tracker.LastSyncTimeUtc.Value.ToLocalTime().ToString("HH:mm:ss", CultureInfo.InvariantCulture)
+                : "Not synced yet this session";
+            var lastMsg = string.IsNullOrEmpty(_tracker.LastSyncStatus) ? "Waiting for Chest or Workshop observation." : _tracker.LastSyncStatus;
+            ImGui.TextUnformatted($"Last Sync: {lastSyncTime} — {lastMsg}");
+
+            ImGui.Spacing();
+            ImGui.SetNextItemWidth(300f);
+            ImGui.InputText("Audit Notes", ref _auditNotes, 200);
+            ImGui.BeginDisabled(_syncBusy || chest is null);
+            if (ImGui.Button("Send Chest Audit"))
+            {
+                if (chest is not null)
+                    SendAuditToServer(chest);
+            }
+            ImGui.EndDisabled();
+
+            ImGui.SameLine();
+            ImGui.BeginDisabled(_syncBusy || _config.CachedSubmarines.Count == 0);
+            if (ImGui.Button("Sync Workshop Now"))
+                SendSubmarinesToServer();
+            ImGui.EndDisabled();
+
+            ImGui.SameLine();
+            if (ImGui.Button("Open Full Web Dashboard"))
+                OpenExternalUrl(_config.ServerUrl.Trim().TrimEnd('/'));
         }
 
         ImGui.Separator();
+        DrawSubmarineTable(_config.CachedSubmarines, compact: true);
+    }
 
-        if (ImGui.BeginTabBar("##HistorySubTabs"))
+    private void DrawStandaloneOverviewTab()
+    {
+        EnsureLocalCache();
+        DrawLiveChestSummary(out var chest);
+
+        ImGui.Spacing();
+        ImGui.SetNextItemWidth(280f);
+        ImGui.InputText("Audit Notes", ref _auditNotes, 200);
+        ImGui.BeginDisabled(chest is null);
+        if (ImGui.Button("Save Local Chest Audit") && chest is not null)
+            RecordLocalAudit(chest);
+        ImGui.EndDisabled();
+
+        ImGui.SameLine();
+        if (ImGui.Button("Export Backup JSON"))
+            ExportLocalBackupJson();
+
+        ImGui.SameLine();
+        if (ImGui.Button("Export Ledger CSV"))
+            ExportLocalCsv();
+
+        ImGui.Separator();
+
+        var ov = _cachedOverview!;
+        ImGui.TextUnformatted($"Local Ledger Summary ({ov.TotalRecords} entries):");
+        ImGui.Columns(3, "##StandaloneKpis", false);
+        ImGui.TextUnformatted($"Expected Chest: {ov.ChestBalanceGil:N0} Gil");
+        ImGui.NextColumn();
+        ImGui.TextUnformatted($"Member Deposits: {ov.MemberDepositsGil:N0} Gil");
+        ImGui.NextColumn();
+        ImGui.TextUnformatted($"Sub Net: {ov.SubNetGil:+#,##0;-#,##0;0} Gil");
+        ImGui.Columns(1);
+
+        if (ov.LatestAudit is not null)
         {
-            if (ImGui.BeginTabItem("Transactions"))
-            {
-                DrawLocalTransactionsTable();
-                ImGui.EndTabItem();
-            }
-            if (ImGui.BeginTabItem("Audits"))
-            {
-                DrawLocalAuditsTable();
-                ImGui.EndTabItem();
-            }
-            if (ImGui.BeginTabItem("Voyages & Routes"))
-            {
-                DrawLocalVoyagesTable(fleetStats);
-                ImGui.EndTabItem();
-            }
-            ImGui.EndTabBar();
+            ImGui.TextUnformatted(
+                $"Latest Audit ({ov.LatestAudit.AuditDate}): {ov.LatestAudit.Status} · Variance {ov.LatestAudit.VarianceGil:+#,##0;-#,##0;0} Gil");
         }
+
+        var unlinked = _cachedLocalDeltas.Where(static d => !d.Linked).Take(5).ToList();
+        if (unlinked.Count > 0)
+        {
+            ImGui.Separator();
+            ImGui.TextUnformatted("Observed Chest Gil Changes (Auto-Captured):");
+            foreach (var d in unlinked)
+            {
+                var sign = d.DeltaGil >= 0 ? "+" : string.Empty;
+                var ts = d.ObservedAtUtc.ToLocalTime().ToString("MM-dd HH:mm", CultureInfo.InvariantCulture);
+                ImGui.Bullet();
+                ImGui.TextUnformatted($"{ts}: {sign}{d.DeltaGil:N0} Gil -> {d.NewGil:N0} Gil");
+                ImGui.SameLine();
+                if (ImGui.SmallButton($"Prefill Log##delta{d.Id}"))
+                {
+                    _txKindIndex = d.DeltaGil >= 0 ? (int)TransactionKind.Income : (int)TransactionKind.Expense;
+                    _logAmountText = Math.Abs(d.DeltaGil).ToString(CultureInfo.InvariantCulture);
+                    _logDate = d.ObservedAtUtc.ToLocalTime().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+                    _logDetails = $"Observed Chest delta ({sign}{d.DeltaGil:N0} Gil)";
+                    _pendingDeltaId = d.Id;
+                    SetStatus("Delta loaded into Log & History tab.", false);
+                }
+            }
+        }
+    }
+
+    private void DrawStandaloneLogAndHistoryTab()
+    {
+        EnsureLocalCache();
+
+        ImGui.TextUnformatted("Record Local Transaction (supports 450k, 1.5m, 1,250,000):");
+        ImGui.SetNextItemWidth(160f);
+        ImGui.Combo("Type", ref _txKindIndex, TransactionKindNames, TransactionKindNames.Length);
+        var kind = (TransactionKind)Math.Clamp(_txKindIndex, 0, TransactionKindNames.Length - 1);
+
+        string selectedCategory = string.Empty;
+        if (kind == TransactionKind.Income)
+        {
+            ImGui.SameLine();
+            ImGui.SetNextItemWidth(210f);
+            ImGui.Combo("Category", ref _incomeCategoryIdx, IncomeCategories, IncomeCategories.Length);
+            selectedCategory = IncomeCategories[_incomeCategoryIdx];
+        }
+        else if (kind == TransactionKind.Expense)
+        {
+            ImGui.SameLine();
+            ImGui.SetNextItemWidth(210f);
+            ImGui.Combo("Category", ref _expenseCategoryIdx, ExpenseCategories, ExpenseCategories.Length);
+            selectedCategory = ExpenseCategories[_expenseCategoryIdx];
+        }
+        else
+        {
+            ImGui.SameLine();
+            ImGui.SetNextItemWidth(190f);
+            ImGui.InputText("Member Name", ref _logMember, 128);
+        }
+
+        ImGui.SetNextItemWidth(170f);
+        ImGui.InputText("Amount (Gil / 450k)", ref _logAmountText, 32);
+        var validAmount = GilParser.TryParse(_logAmountText, out var parsedAmount);
+        if (validAmount)
+        {
+            ImGui.SameLine();
+            ImGui.TextDisabled($"= {parsedAmount:N0} Gil");
+        }
+
+        ImGui.SameLine();
+        ImGui.SetNextItemWidth(110f);
+        ImGui.InputText("Date", ref _logDate, 16);
+
+        if (kind == TransactionKind.Loan)
+        {
+            ImGui.SetNextItemWidth(100f);
+            ImGui.InputInt("Grace Days", ref _logNoInterestDays);
+            _logNoInterestDays = Math.Clamp(_logNoInterestDays, 0, 365);
+        }
+
+        ImGui.SetNextItemWidth(340f);
+        ImGui.InputText("Details", ref _logDetails, 240);
+        ImGui.SameLine();
+
+        var canSave = validAmount && (kind is TransactionKind.Income or TransactionKind.Expense || !string.IsNullOrWhiteSpace(_logMember));
+        ImGui.BeginDisabled(!canSave);
+        if (ImGui.Button("Save Entry"))
+        {
+            var draft = new FinanceTransactionDraft(
+                Kind: kind,
+                MemberName: _logMember.Trim(),
+                Category: selectedCategory,
+                DateIso: string.IsNullOrWhiteSpace(_logDate) ? DateTimeOffset.Now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) : _logDate.Trim(),
+                AmountGil: parsedAmount,
+                NoInterestDays: _logNoInterestDays,
+                Details: _logDetails.Trim());
+
+            _localStore.AddTransaction(draft);
+            if (_pendingDeltaId > 0)
+            {
+                _localStore.MarkDeltaLinked(_pendingDeltaId);
+                _pendingDeltaId = 0;
+            }
+            _logAmountText = string.Empty;
+            _logDetails = string.Empty;
+            SetStatus($"Saved {draft.Kind} ({draft.AmountGil:N0} Gil) locally.", false);
+        }
+        ImGui.EndDisabled();
+
+        ImGui.Separator();
+        if (ImGui.RadioButton("Transactions", _historySubTab == 0)) _historySubTab = 0;
+        ImGui.SameLine();
+        if (ImGui.RadioButton("Chest Audits", _historySubTab == 1)) _historySubTab = 1;
+
+        ImGui.Spacing();
+        if (_historySubTab == 0)
+            DrawLocalTransactionsTable();
+        else
+            DrawLocalAuditsTable();
+    }
+
+    private void DrawStandaloneWorkshopTab()
+    {
+        EnsureLocalCache();
+        var subs = _config.CachedSubmarines;
+        var workshopBadge = _tracker.IsInWorkshopNow ? "LIVE IN WORKSHOP" : "CACHED";
+        ImGui.TextUnformatted($"Submersible Fleet [{workshopBadge}]");
+
+        ImGui.SameLine();
+        ImGui.BeginDisabled(subs.Count == 0);
+        if (ImGui.Button("Save Voyages Locally"))
+        {
+            var added = _localStore.RecordSubmarineVoyages(subs);
+            SetStatus($"Recorded {added} new voyage(s) in local history.", false);
+        }
+        ImGui.EndDisabled();
+
+        ImGui.Spacing();
+        DrawSubmarineTable(subs, compact: false);
+
+        if (subs.Count > 0)
+        {
+            var totalSalvage = subs.Sum(static s => s.SalvagedAccessoriesGil);
+            ImGui.Spacing();
+            ImGui.TextUnformatted($"Total Last-Voyage Salvaged Accessories Value: {totalSalvage:N0} Gil");
+            if (totalSalvage > 0)
+            {
+                ImGui.SameLine();
+                if (ImGui.Button("Log Salvage as Income"))
+                {
+                    var draft = new FinanceTransactionDraft(
+                        Kind: TransactionKind.Income,
+                        MemberName: _tracker.CurrentCharacterName,
+                        Category: "Submarine / Workshop",
+                        DateIso: DateTimeOffset.Now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                        AmountGil: totalSalvage,
+                        Details: $"Submersible salvaged accessories ({subs.Count} subs)");
+                    _localStore.AddTransaction(draft);
+                    SetStatus($"Logged {totalSalvage:N0} Gil salvage income locally.", false);
+                }
+            }
+        }
+
+        ImGui.Separator();
+        DrawLocalVoyagesTable(_cachedFleetStats!);
+    }
+
+    private void DrawSubmarineTable(IReadOnlyList<SubmarineSnapshot> subs, bool compact)
+    {
+        if (subs.Count == 0)
+        {
+            ImGui.TextDisabled("Enter your FC Company Workshop to read your 4 Submersibles automatically.");
+            return;
+        }
+
+        var now = DateTimeOffset.UtcNow;
+        var colCount = compact ? 5 : 7;
+        if (!ImGui.BeginTable("##SubTable", colCount, ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg))
+            return;
+
+        ImGui.TableSetupColumn("Sub");
+        ImGui.TableSetupColumn("Route");
+        ImGui.TableSetupColumn("Countdown");
+        ImGui.TableSetupColumn("Return (Local)");
+        if (!compact)
+        {
+            ImGui.TableSetupColumn("Rank");
+            ImGui.TableSetupColumn("Build");
+        }
+        ImGui.TableSetupColumn("Last Salvage");
+        ImGui.TableHeadersRow();
+
+        foreach (var sub in subs)
+        {
+            var (ready, statusText) = SubmarineFormatter.FormatReturnStatus(sub.ReturnTimeUnix, now);
+            var localTime = SubmarineFormatter.FormatReturnLocalTime(sub.ReturnTimeUnix, TimeZoneInfo.Local, now);
+            ImGui.TableNextRow();
+
+            ImGui.TableSetColumnIndex(0);
+            ImGui.TextUnformatted($"Sub {sub.SlotIndex}: {sub.Name}");
+
+            ImGui.TableSetColumnIndex(1);
+            ImGui.TextUnformatted(sub.RouteCode);
+
+            ImGui.TableSetColumnIndex(2);
+            if (ready)
+                ImGui.TextColored(new Vector4(0.35f, 0.90f, 0.45f, 1f), statusText);
+            else
+                ImGui.TextUnformatted(statusText);
+
+            ImGui.TableSetColumnIndex(3);
+            ImGui.TextUnformatted(localTime);
+
+            var nextCol = 4;
+            if (!compact)
+            {
+                ImGui.TableSetColumnIndex(nextCol++);
+                ImGui.TextUnformatted(sub.Rank.ToString(CultureInfo.InvariantCulture));
+                ImGui.TableSetColumnIndex(nextCol++);
+                ImGui.TextUnformatted(sub.BuildCode);
+            }
+
+            ImGui.TableSetColumnIndex(nextCol);
+            ImGui.TextUnformatted(sub.SalvagedAccessoriesGil > 0
+                ? $"{sub.SalvagedAccessoriesGil:N0} Gil"
+                : "-");
+        }
+
+        ImGui.EndTable();
     }
 
     private void DrawLocalTransactionsTable()
@@ -488,51 +525,41 @@ public sealed class MainWindow : Window
         var txs = _cachedLocalTxs;
         if (txs.Count == 0)
         {
-            ImGui.TextDisabled("No local transactions recorded yet. Use Quick Log to add entries.");
+            ImGui.TextDisabled("No local transactions recorded yet.");
             return;
         }
 
-        if (ImGui.BeginTable("##LocalTxTable", 6, ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg | ImGuiTableFlags.ScrollY, new Vector2(-1, -1)))
+        if (!ImGui.BeginTable("##LocalTxTable", 6, ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg | ImGuiTableFlags.ScrollY, new Vector2(-1, -1)))
+            return;
+
+        ImGui.TableSetupColumn("Date");
+        ImGui.TableSetupColumn("Type");
+        ImGui.TableSetupColumn("Category");
+        ImGui.TableSetupColumn("Member");
+        ImGui.TableSetupColumn("Amount");
+        ImGui.TableSetupColumn("Details");
+        ImGui.TableHeadersRow();
+
+        foreach (var tx in txs)
         {
-            ImGui.TableSetupColumn("Date");
-            ImGui.TableSetupColumn("Type");
-            ImGui.TableSetupColumn("Category / Member");
-            ImGui.TableSetupColumn("Flow");
-            ImGui.TableSetupColumn("Details");
-            ImGui.TableSetupColumn("Action");
-            ImGui.TableHeadersRow();
-
-            for (var i = 0; i < txs.Count; i++)
-            {
-                var t = txs[i];
-                ImGui.TableNextRow();
-                ImGui.TableSetColumnIndex(0);
-                ImGui.TextUnformatted(t.TxDate);
-
-                ImGui.TableSetColumnIndex(1);
-                ImGui.TextUnformatted(t.Kind.ToString());
-
-                ImGui.TableSetColumnIndex(2);
-                ImGui.TextUnformatted(string.IsNullOrEmpty(t.MemberName) ? t.Category : t.MemberName);
-
-                ImGui.TableSetColumnIndex(3);
-                var col = t.ChestFlowGil >= 0
-                    ? new Vector4(0.35f, 0.90f, 0.45f, 1f)
-                    : new Vector4(0.95f, 0.40f, 0.40f, 1f);
-                ImGui.TextColored(col, $"{t.ChestFlowGil:+#,##0;-#,##0;0} Gil");
-
-                ImGui.TableSetColumnIndex(4);
-                ImGui.TextUnformatted(t.Details);
-
-                ImGui.TableSetColumnIndex(5);
-                if (ImGui.SmallButton($"Delete##tx{t.Id}"))
-                {
-                    _localStore.DeleteTransaction(t.Id);
-                    SetStatus("Deleted local transaction.", false);
-                }
-            }
-            ImGui.EndTable();
+            ImGui.TableNextRow();
+            ImGui.TableSetColumnIndex(0);
+            ImGui.TextUnformatted(tx.TxDate);
+            ImGui.TableSetColumnIndex(1);
+            ImGui.TextUnformatted(tx.Kind.ToString());
+            ImGui.TableSetColumnIndex(2);
+            ImGui.TextUnformatted(tx.Category);
+            ImGui.TableSetColumnIndex(3);
+            ImGui.TextUnformatted(string.IsNullOrEmpty(tx.MemberName) ? "-" : tx.MemberName);
+            ImGui.TableSetColumnIndex(4);
+            var col = tx.ChestFlowGil >= 0
+                ? new Vector4(0.40f, 0.90f, 0.55f, 1f)
+                : new Vector4(0.95f, 0.52f, 0.52f, 1f);
+            ImGui.TextColored(col, $"{tx.ChestFlowGil:+#,##0;-#,##0;0}");
+            ImGui.TableSetColumnIndex(5);
+            ImGui.TextUnformatted(tx.Details);
         }
+        ImGui.EndTable();
     }
 
     private void DrawLocalAuditsTable()
@@ -540,41 +567,41 @@ public sealed class MainWindow : Window
         var audits = _cachedLocalAudits;
         if (audits.Count == 0)
         {
-            ImGui.TextDisabled("No local chest audits recorded yet.");
+            ImGui.TextDisabled("No local Chest Audits saved yet.");
             return;
         }
 
-        if (ImGui.BeginTable("##LocalAuditsTable", 6, ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg | ImGuiTableFlags.ScrollY, new Vector2(-1, -1)))
-        {
-            ImGui.TableSetupColumn("Date");
-            ImGui.TableSetupColumn("By");
-            ImGui.TableSetupColumn("Actual");
-            ImGui.TableSetupColumn("Expected");
-            ImGui.TableSetupColumn("Variance");
-            ImGui.TableSetupColumn("Notes");
-            ImGui.TableHeadersRow();
+        if (!ImGui.BeginTable("##LocalAuditTable", 6, ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg | ImGuiTableFlags.ScrollY, new Vector2(-1, -1)))
+            return;
 
-            foreach (var a in audits)
-            {
-                ImGui.TableNextRow();
-                ImGui.TableSetColumnIndex(0);
-                ImGui.TextUnformatted(a.AuditDate);
-                ImGui.TableSetColumnIndex(1);
-                ImGui.TextUnformatted(a.AuditedBy);
-                ImGui.TableSetColumnIndex(2);
-                ImGui.TextUnformatted($"{a.ActualGil:N0} Gil");
-                ImGui.TableSetColumnIndex(3);
-                ImGui.TextUnformatted($"{a.ExpectedGil:N0} Gil");
-                ImGui.TableSetColumnIndex(4);
-                var col = a.VarianceGil == 0
-                    ? new Vector4(0.35f, 0.90f, 0.45f, 1f)
-                    : new Vector4(0.95f, 0.72f, 0.25f, 1f);
-                ImGui.TextColored(col, $"{a.VarianceGil:+#,##0;-#,##0;0} Gil");
-                ImGui.TableSetColumnIndex(5);
-                ImGui.TextUnformatted(a.Notes);
-            }
-            ImGui.EndTable();
+        ImGui.TableSetupColumn("Date");
+        ImGui.TableSetupColumn("By");
+        ImGui.TableSetupColumn("Actual");
+        ImGui.TableSetupColumn("Expected");
+        ImGui.TableSetupColumn("Variance");
+        ImGui.TableSetupColumn("Notes");
+        ImGui.TableHeadersRow();
+
+        foreach (var a in audits)
+        {
+            ImGui.TableNextRow();
+            ImGui.TableSetColumnIndex(0);
+            ImGui.TextUnformatted(a.AuditDate);
+            ImGui.TableSetColumnIndex(1);
+            ImGui.TextUnformatted(a.AuditedBy);
+            ImGui.TableSetColumnIndex(2);
+            ImGui.TextUnformatted($"{a.ActualGil:N0} Gil");
+            ImGui.TableSetColumnIndex(3);
+            ImGui.TextUnformatted($"{a.ExpectedGil:N0} Gil");
+            ImGui.TableSetColumnIndex(4);
+            var col = a.VarianceGil == 0
+                ? new Vector4(0.35f, 0.90f, 0.45f, 1f)
+                : new Vector4(0.95f, 0.72f, 0.25f, 1f);
+            ImGui.TextColored(col, $"{a.VarianceGil:+#,##0;-#,##0;0} Gil");
+            ImGui.TableSetColumnIndex(5);
+            ImGui.TextUnformatted(a.Notes);
         }
+        ImGui.EndTable();
     }
 
     private void DrawLocalVoyagesTable(LocalFleetStats stats)
@@ -597,32 +624,32 @@ public sealed class MainWindow : Window
             return;
         }
 
-        if (ImGui.BeginTable("##LocalVoyagesTable", 5, ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg | ImGuiTableFlags.ScrollY, new Vector2(-1, -1)))
-        {
-            ImGui.TableSetupColumn("Time (Local)");
-            ImGui.TableSetupColumn("Submarine");
-            ImGui.TableSetupColumn("Route");
-            ImGui.TableSetupColumn("Salvage Gil");
-            ImGui.TableSetupColumn("Loot Summary");
-            ImGui.TableHeadersRow();
+        if (!ImGui.BeginTable("##LocalVoyagesTable", 5, ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg | ImGuiTableFlags.ScrollY, new Vector2(-1, -1)))
+            return;
 
-            foreach (var v in voyages)
-            {
-                ImGui.TableNextRow();
-                ImGui.TableSetColumnIndex(0);
-                ImGui.TextUnformatted(v.CompletedAtUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture));
-                ImGui.TableSetColumnIndex(1);
-                ImGui.TextUnformatted(v.SubmarineName);
-                ImGui.TableSetColumnIndex(2);
-                ImGui.TextUnformatted(v.RouteCode);
-                ImGui.TableSetColumnIndex(3);
-                ImGui.TextUnformatted($"{v.SalvagedAccessoriesGil:N0} Gil");
-                ImGui.TableSetColumnIndex(4);
-                var lootText = string.Join(", ", v.Loot.Select(static l => $"{l.Quantity}x {l.Name}"));
-                ImGui.TextUnformatted(string.IsNullOrEmpty(lootText) ? "-" : lootText);
-            }
-            ImGui.EndTable();
+        ImGui.TableSetupColumn("Time (Local)");
+        ImGui.TableSetupColumn("Submarine");
+        ImGui.TableSetupColumn("Route");
+        ImGui.TableSetupColumn("Salvage Gil");
+        ImGui.TableSetupColumn("Loot Summary");
+        ImGui.TableHeadersRow();
+
+        foreach (var v in voyages)
+        {
+            ImGui.TableNextRow();
+            ImGui.TableSetColumnIndex(0);
+            ImGui.TextUnformatted(v.CompletedAtUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture));
+            ImGui.TableSetColumnIndex(1);
+            ImGui.TextUnformatted(v.SubmarineName);
+            ImGui.TableSetColumnIndex(2);
+            ImGui.TextUnformatted(v.RouteCode);
+            ImGui.TableSetColumnIndex(3);
+            ImGui.TextUnformatted($"{v.SalvagedAccessoriesGil:N0} Gil");
+            ImGui.TableSetColumnIndex(4);
+            var lootText = string.Join(", ", v.Loot.Select(static l => $"{l.Quantity}x {l.Name}"));
+            ImGui.TextUnformatted(string.IsNullOrEmpty(lootText) ? "-" : lootText);
         }
+        ImGui.EndTable();
     }
 
     private void DrawSettingsTab()
@@ -646,7 +673,7 @@ public sealed class MainWindow : Window
         if (_config.SyncMode == StorageMode.SelfHostedServer)
         {
             ImGui.Separator();
-            ImGui.TextUnformatted("CompanyLedger-Server Settings:");
+            ImGui.TextUnformatted("CompanyLedger-Server Companion Settings:");
 
             var serverUrl = _config.ServerUrl;
             if (ImGui.InputText("Server URL", ref serverUrl, 512))
@@ -691,8 +718,36 @@ public sealed class MainWindow : Window
             ImGui.EndDisabled();
         }
 
+        ImGui.Separator();
+        ImGui.TextUnformatted("Data Backup / Server Migration:");
+        if (ImGui.Button("Export Local Backup JSON"))
+            ExportLocalBackupJson();
+        ImGui.SameLine();
+        if (ImGui.Button("Export Local CSV"))
+            ExportLocalCsv();
+
         if (changed)
             _pluginInterface.SavePluginConfig(_config);
+    }
+
+    private void ExportLocalBackupJson()
+    {
+        var json = _localStore.ExportBackupJson();
+        var exportPath = Path.Combine(_pluginInterface.ConfigDirectory.FullName, "companyledger-backup.json");
+        Directory.CreateDirectory(_pluginInterface.ConfigDirectory.FullName);
+        File.WriteAllText(exportPath, json, System.Text.Encoding.UTF8);
+        ImGui.SetClipboardText(json);
+        SetStatus($"Exported backup JSON to {exportPath} & clipboard (import via Server Web UI).", false);
+    }
+
+    private void ExportLocalCsv()
+    {
+        var csv = _localStore.ExportTransactionsCsv();
+        var exportPath = Path.Combine(_pluginInterface.ConfigDirectory.FullName, "companyledger-export.csv");
+        Directory.CreateDirectory(_pluginInterface.ConfigDirectory.FullName);
+        File.WriteAllText(exportPath, csv, System.Text.Encoding.UTF8);
+        ImGui.SetClipboardText(csv);
+        SetStatus($"Exported CSV to {exportPath} & clipboard.", false);
     }
 
     private void RecordLocalAudit(ChestSnapshot chest)
@@ -718,18 +773,6 @@ public sealed class MainWindow : Window
         });
     }
 
-    private void SendDeltaToServer(GilDeltaRecord delta)
-    {
-        var req = new ServerDeltaRequest(
-            ObservedAt: delta.TimestampUtc.ToString("O", CultureInfo.InvariantCulture),
-            PreviousGil: delta.PreviousGil,
-            NewGil: delta.NewGil,
-            DeltaGil: delta.Delta,
-            ObservedBy: _tracker.CurrentCharacterName,
-            Note: delta.Note ?? string.Empty);
-        RunAsyncSync(() => _serverClient.PostGilDeltaAsync(_config.ServerUrl, _config.ServerApiKey, req));
-    }
-
     private void SendSubmarinesToServer()
     {
         var req = TrackerService.BuildSubmarineSyncRequest(
@@ -738,29 +781,6 @@ public sealed class MainWindow : Window
             _tracker.CurrentCharacterName,
             DateTimeOffset.UtcNow);
         RunAsyncSync(() => _serverClient.SyncSubmarinesAsync(_config.ServerUrl, _config.ServerApiKey, req));
-    }
-
-    private void SendTransactionToServer(FinanceTransactionDraft draft)
-    {
-        var kind = draft.Kind switch
-        {
-            TransactionKind.Deposit => "deposit",
-            TransactionKind.Income => "income",
-            TransactionKind.Expense => "expense",
-            TransactionKind.Loan => "loan",
-            TransactionKind.Repayment => "repayment",
-            _ => "others",
-        };
-        var req = new ServerTransactionRequest(
-            Kind: kind,
-            Scope: string.Empty,
-            Category: draft.Category,
-            MemberName: draft.MemberName,
-            AmountGil: draft.AmountGil,
-            TxDate: draft.DateIso,
-            NoInterestDays: draft.NoInterestDays,
-            Details: draft.Details);
-        RunAsyncSync(() => _serverClient.PostTransactionAsync(_config.ServerUrl, _config.ServerApiKey, req));
     }
 
     private void SetStatus(string message, bool isError)

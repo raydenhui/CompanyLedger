@@ -55,12 +55,34 @@ public static class SubmarineFormatter
         if (remaining <= TimeSpan.Zero)
             return (true, "Ready!");
 
-        if (remaining.TotalDays >= 1)
-            return (false, $"{(int)remaining.TotalDays}d {remaining.Hours:D2}h");
+        var totalMinutes = Math.Max(1, (int)Math.Ceiling(remaining.TotalMinutes));
+        var totalHours = totalMinutes / 60;
+        var mins = totalMinutes % 60;
+        var days = totalHours / 24;
+        var hours = totalHours % 24;
 
-        if (remaining.TotalHours >= 1)
-            return (false, $"{(int)remaining.TotalHours}h {remaining.Minutes:D2}m");
+        if (days >= 1)
+            return (false, $"{days}d {hours:D2}h");
 
-        return (false, $"{Math.Max(1, (int)Math.Ceiling(remaining.TotalMinutes))}m");
+        if (totalHours >= 1)
+            return (false, $"{totalHours}h {mins:D2}m");
+
+        return (false, $"{totalMinutes}m");
+    }
+
+    public static string FormatReturnLocalTime(
+        uint returnTimeUnix,
+        TimeZoneInfo? timeZone = null,
+        DateTimeOffset? nowRef = null)
+    {
+        if (returnTimeUnix == 0)
+            return "-";
+
+        var tz = timeZone ?? TimeZoneInfo.Local;
+        var returnLocal = TimeZoneInfo.ConvertTime(DateTimeOffset.FromUnixTimeSeconds(returnTimeUnix), tz);
+        var nowLocal = TimeZoneInfo.ConvertTime(nowRef ?? DateTimeOffset.UtcNow, tz);
+        return returnLocal.Date == nowLocal.Date
+            ? returnLocal.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture)
+            : returnLocal.ToString("MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture);
     }
 }

@@ -10,19 +10,20 @@ CompanyLedger/
 ├── src/
 │   ├── CompanyLedger.Core/          # Pure .NET 10 logic (offline-testable, no Dalamud refs)
 │   │   ├── ChestDeltaTracker.cs     # Session & persisted Gil delta history (bounded ring list)
+│   │   ├── GilParser.cs             # Offline Gil shorthand parser (450k, 1.5m, 1,250,000 Gil)
 │   │   ├── ItemIds.cs               # MRM (10373), Ceruleum Tank (10155), 24 repairs/cycle
-│   │   ├── LocalLedgerStore.cs      # Atomic PC-local audit, transaction, voyage & stock store
+│   │   ├── LocalLedgerStore.cs      # Atomic PC-local audit, delta, tx, voyage, stock & JSON export
 │   │   ├── Models.cs                # Snapshots, StorageMode, SyncResult, and Server DTOs
 │   │   ├── SalvageValuation.cs      # Vendor Gil calculation (`PriceLow >= 1000` heuristic)
 │   │   ├── ServerSyncClient.cs      # Async HttpClient for CompanyLedger-Server `/api/v1/`
-│   │   └── SubmarineFormatter.cs    # Part class codes (W/U/S/C/Y/+), route letters, countdowns
+│   │   └── SubmarineFormatter.cs    # Part codes (W/U/S/C/Y/+), route letters, timers & local clock time
 │   └── CompanyLedger/               # Dalamud API 15 plugin (`net10.0-windows7.0`, `win-x64`)
 │       ├── Game/
 │       │   ├── CompanyChestReader.cs        # InfoProxyFreeCompany + InventoryManager reads
 │       │   ├── WorkshopSubmersibleReader.cs # HousingManager.WorkshopTerritory + Lumina sheets
-│       │   └── TrackerService.cs            # 1 Hz throttled poller, local & server sync
+│       │   └── TrackerService.cs            # 1 Hz throttled poller, auto delta capture & server sync
 │       ├── UI/
-│       │   └── MainWindow.cs        # ImGui tabs: Dashboard, Submarines, Quick Log, History, Settings
+│       │   └── MainWindow.cs        # Mode-adaptive ImGui: Standalone tabs or Companion monitor
 │       ├── Configuration.cs         # Persisted plugin config and cached snapshots
 │       ├── GlobalUsings.cs          # Shared Dalamud / Lumina / ImGui usings
 │       ├── Plugin.cs                # Entrypoint, `/cledger` and `/companyledger` commands
@@ -54,11 +55,8 @@ FFXIV Client Memory / Lumina Sheets
                                          │
                                          ▼
                                    MainWindow (ImGui)
-                                     ├── Dashboard (chest Gil, MRM, audit, deltas)
-                                     ├── Submarines (fleet build, route, timer, salvage)
-                                     ├── Quick Log (Deposit / Income / Expense / Loan / Repay)
-                                     ├── History (Local transactions, audits, voyages & CSV)
-                                     └── Settings (mode selection, CompanyLedger-Server API URL/key)
+                                     ├── Standalone: Overview / Log & History / Workshop / Settings
+                                     └── Companion: Live Sync Status, Quick Audit, Fleet Readout & Settings
 ```
 
 ### Live vs. Cached Reads
