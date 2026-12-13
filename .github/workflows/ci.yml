@@ -84,7 +84,7 @@ jobs:
       - name: Verify test floor and package contents
         shell: pwsh
         env:
-          MINIMUM_TESTS: 26
+          MINIMUM_TESTS: 42
         run: |
           $results = Get-ChildItem TestResults -Recurse -Filter *.trx
           if (-not $results) { throw "No test results were produced." }

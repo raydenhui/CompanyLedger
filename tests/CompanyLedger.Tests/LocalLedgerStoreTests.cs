@@ -94,4 +94,31 @@ public sealed class LocalLedgerStoreTests
         Assert.True(store.RecordStockIfChanged(s3));
         Assert.Equal(2, store.GetStockHistory().Count);
     }
+
+    [Fact]
+    public void RecordObservedDeltaAndExportBackupJson_TracksUnlinkedDeltasAndExportsServerSchema()
+    {
+        var store = new LocalLedgerStore();
+        Assert.Null(store.RecordObservedDelta(1_000_000, 1_000_000, "Tataru"));
+
+        var d1 = store.RecordObservedDelta(1_000_000, 1_450_000, "Tataru");
+        Assert.NotNull(d1);
+        Assert.Equal(450_000, d1!.DeltaGil);
+        Assert.False(d1.Linked);
+        Assert.True(store.MarkDeltaLinked(d1.Id));
+        Assert.True(store.GetObservedDeltas()[0].Linked);
+
+        store.AddTransaction(new FinanceTransactionDraft(
+            TransactionKind.Deposit, "Tataru Taru", string.Empty, "2026-12-13", 1_000_000, Details: "Backup test"));
+        store.RecordAudit(1_000_000, "Tataru Taru", "Clean");
+
+        var backupJson = store.ExportBackupJson();
+        using var doc = System.Text.Json.JsonDocument.Parse(backupJson);
+        Assert.True(doc.RootElement.TryGetProperty("Transactions", out var txs));
+        Assert.Equal("Deposit", txs[0].GetProperty("Kind").GetString());
+        Assert.True(doc.RootElement.TryGetProperty("Audits", out var audits));
+        Assert.Equal(1, audits.GetArrayLength());
+        Assert.True(doc.RootElement.TryGetProperty("Voyages", out _));
+        Assert.True(doc.RootElement.TryGetProperty("StockHistory", out _));
+    }
 }

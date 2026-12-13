@@ -54,5 +54,24 @@ public sealed class SubmarineFormatterTests
 
         var in1Day = (uint)(now.ToUnixTimeSeconds() + 26 * 3600);
         Assert.Equal((false, "1d 02h"), SubmarineFormatter.FormatReturnStatus(in1Day, now));
+
+        var roll59m59s = (uint)(now.ToUnixTimeSeconds() + 3599);
+        Assert.Equal((false, "1h 00m"), SubmarineFormatter.FormatReturnStatus(roll59m59s, now));
+
+        var roll1h59m50s = (uint)(now.ToUnixTimeSeconds() + 7190);
+        Assert.Equal((false, "2h 00m"), SubmarineFormatter.FormatReturnStatus(roll1h59m50s, now));
+    }
+
+    [Fact]
+    public void FormatReturnLocalTime_FormatsSameDayAndMultiDayTimesInSpecifiedTimeZone()
+    {
+        var tz = TimeZoneInfo.CreateCustomTimeZone("UTC+8", TimeSpan.FromHours(8), "UTC+8", "UTC+8");
+        var nowUtc = new DateTimeOffset(2026, 12, 13, 6, 0, 0, TimeSpan.Zero); // 14:00 UTC+8
+        var sameDayUnix = (uint)new DateTimeOffset(2026, 12, 13, 12, 30, 0, TimeSpan.Zero).ToUnixTimeSeconds(); // 20:30 UTC+8
+        var nextDayUnix = (uint)new DateTimeOffset(2026, 12, 14, 1, 15, 0, TimeSpan.Zero).ToUnixTimeSeconds(); // 09:15 next day
+
+        Assert.Equal("-", SubmarineFormatter.FormatReturnLocalTime(0, tz, nowUtc));
+        Assert.Equal("20:30", SubmarineFormatter.FormatReturnLocalTime(sameDayUnix, tz, nowUtc));
+        Assert.Equal("12-14 09:15", SubmarineFormatter.FormatReturnLocalTime(nextDayUnix, tz, nowUtc));
     }
 }

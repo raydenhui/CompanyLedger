@@ -85,8 +85,8 @@ Include a filled-in checklist in the pull request body:
    - Submarines tab switches to `LIVE IN WORKSHOP`, shows up to 4 submersibles with name, rank, build code, route letters, return timer, and salvaged accessory value.
    - Outside the workshop, tab switches to `CACHED` and keeps countdown timers accurate.
 4. Quick Log, History & sync modes:
-   - In **Standalone (PC Local)** mode, log a transaction in `Quick Log`, record a local audit in `Dashboard`, and confirm entries appear in `History` (`Transactions`, `Audits`, `Voyages & Routes`) and survive plugin reload.
-   - In **CompanyLedger-Server (Shared)** mode, click `Test Server Connection`, run `Sync Audit to Server` and `Sync Fleet & Voyages to Server`, and confirm entries appear in the Web UI with zero leaked API keys in `dalamud.log`.
+   - In **Standalone (PC Local)** mode, observe a Chest Gil change and confirm an unlinked entry appears under `Observed Chest Gil Changes`, click `Prefill Log`, save with shorthand (`450k`), verify `Overview` + `Log & History` update, check local return clock times in `Workshop`, and click `Export Backup JSON`.
+   - In **CompanyLedger-Server (Companion)** mode, click `Test Server Connection`, run `Send Chest Audit` and `Sync Workshop Now`, confirm `Last Sync` updates cleanly, and verify entries appear in the Web UI with zero leaked API keys in `dalamud.log`.
 
 **If it fails**
 - Chest stuck on `CACHED`: confirm the player actually opened the Company Chest tab in game during this session.

@@ -53,6 +53,8 @@ public sealed class TrackerService : IDisposable
 
     public bool IsInWorkshopNow { get; private set; }
     public bool IsChestGilLoadedNow { get; private set; }
+    public string LastSyncStatus { get; private set; } = string.Empty;
+    public DateTimeOffset? LastSyncTimeUtc { get; private set; }
 
     public string CurrentCharacterName
     {
@@ -107,7 +109,10 @@ public sealed class TrackerService : IDisposable
                     {
                         _config.RecentGilDeltas = _deltaTracker.History.ToList();
                         _dirty = true;
-                        SyncDeltaIfEnabled(delta);
+                        if (_config.SyncMode == StorageMode.StandaloneLocal)
+                            _localStore.RecordObservedDelta(delta.PreviousGil, delta.NewGil, CurrentCharacterName, delta.TimestampUtc);
+                        else
+                            SyncDeltaIfEnabled(delta);
                     }
                 }
 
@@ -172,11 +177,14 @@ public sealed class TrackerService : IDisposable
             try
             {
                 var res = await _serverClient.PostGilDeltaAsync(url, key, req).ConfigureAwait(false);
+                LastSyncTimeUtc = DateTimeOffset.UtcNow;
+                LastSyncStatus = res.Message;
                 if (!res.Success)
                     _log.Warning("Server delta sync failed: {Message}", res.Message);
             }
             catch (Exception ex)
             {
+                LastSyncStatus = $"Delta sync error: {ex.Message}";
                 _log.Warning(ex, "Background server delta sync failed.");
             }
         });
@@ -206,11 +214,14 @@ public sealed class TrackerService : IDisposable
             try
             {
                 var res = await _serverClient.SyncSubmarinesAsync(url, key, req).ConfigureAwait(false);
+                LastSyncTimeUtc = DateTimeOffset.UtcNow;
+                LastSyncStatus = res.Message;
                 if (!res.Success)
                     _log.Warning("Server workshop sync failed: {Message}", res.Message);
             }
             catch (Exception ex)
             {
+                LastSyncStatus = $"Workshop sync error: {ex.Message}";
                 _log.Warning(ex, "Background server workshop sync failed.");
             }
         });

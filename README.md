@@ -10,20 +10,19 @@ An open-source FFXIV Dalamud (API 15) plugin for tracking live **Free Company Ch
 
 CompanyLedger is built so players and Free Companies can choose how to store and share their data:
 
-1. **Standalone PC-Local Mode (Default):** Run only the Dalamud plugin with no server. `LocalLedgerStore` saves chest audits, Gil deltas, deduplicated voyage loot history, consumable stock snapshots, and transactions locally on your PC (`history.json`), viewable in the **History** tab with 1-click CSV export.
-2. **Shared Self-Hosted Mode:** Connect the plugin to [CompanyLedger-Server](https://github.com/raydenhui/CompanyLedger-Server) (lightweight Go + SQLite Web UI & REST API) so all FC members can view history and manage finances together, optionally paired with [nedyaR-cogs/fcfinance](https://github.com/raydenhui/nedyaR-cogs) for Discord bot integration.
+1. **Standalone PC-Local Mode (Default):** Run only the Dalamud plugin with no server. `TrackerService` auto-captures observed Company Chest Gil changes, deduplicated voyage loot history, and consumable stock snapshots into `LocalLedgerStore` (`history.json`), presented in a slim 3-tab UI (**Overview**, **Log & History**, **Workshop**) with shorthand Gil input (`450k`, `1.5m`) and 1-click JSON backup / CSV export.
+2. **Server Companion Mode:** Connect the plugin to [CompanyLedger-Server](https://github.com/raydenhui/CompanyLedger-Server) for a lightweight sync monitor (`Companion` + `Settings`), pushing live Company Chest deltas/audits and Submersible fleet/stock telemetry while managing full finances, savings goals, and approvals in the Web UI.
 
 ## Features
 
 - **Live Company Chest & Stock Monitor**
-  - Reads `InventoryManager.GetFreeCompanyGil()`, guards against unloaded chest containers, and tracks session Gil deltas.
+  - Reads `InventoryManager.GetFreeCompanyGil()`, guards against unloaded chest containers, and automatically captures Chest Gil deltas locally or to `CompanyLedger-Server`.
   - Counts **Magitek Repair Materials** (`10373`) and **Ceruleum Tanks** (`10155`) across `FreeCompanyPage1..5` + player bags, and computes remaining full repair cycles (`Total MRM / 24`).
 - **Submersible Fleet & Salvage Valuation**
-  - Reads all 4 submersibles from `HousingManager.WorkshopTerritory` (`Name`, `Rank`, `Hull/Stern/Bow/Bridge` build code, current exploration route letters, live return countdown, and NPC vendor Gil value of last-voyage salvaged accessories across all client languages).
+  - Reads all 4 submersibles from `HousingManager.WorkshopTerritory` (`Name`, `Rank`, `Hull/Stern/Bow/Bridge` build code, exploration route letters, rollover-safe countdown, local return clock time, and NPC vendor Gil value of last-voyage salvaged accessories across all client languages).
   - Caches last-known Chest and Fleet snapshots so timers and balances stay visible outside the Company Workshop.
-- **Quick Log & Local / Server Sync**
-  - Log FC deposits, income, expenses, loans, and repayments directly from the plugin to `LocalLedgerStore` or `CompanyLedger-Server`.
-  - Automatically syncs observed Chest Gil deltas and Workshop Submarine / Stock updates to `CompanyLedger-Server` when enabled.
+- **Quick Log & JSON Server Migration**
+  - Accepts Gil shorthand (`450k`, `1.5m`, `1,250,000 Gil`), 1-click prefill from auto-captured Chest deltas in Standalone mode, and 1-click JSON backup export (`companyledger-backup.json`) compatible with `CompanyLedger-Server`'s `/api/v1/import/local-json` importer.
 
 ## Installation
 
