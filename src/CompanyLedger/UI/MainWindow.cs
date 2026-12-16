@@ -362,6 +362,34 @@ public sealed class MainWindow : Window
         ImGui.SetNextItemWidth(110f);
         ImGui.InputText("Date", ref _logDate, 16);
 
+        long withdrawAvail = 0;
+        var hasWithdrawMember = kind == TransactionKind.Withdrawal && !string.IsNullOrWhiteSpace(_logMember);
+        if (hasWithdrawMember)
+        {
+            var memberSpan = _logMember.AsSpan().Trim();
+            foreach (var existing in _cachedLocalTxs)
+            {
+                if (!existing.MemberName.AsSpan().Trim().Equals(memberSpan, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (existing.Kind == TransactionKind.Deposit) withdrawAvail += existing.AmountGil;
+                else if (existing.Kind == TransactionKind.Withdrawal) withdrawAvail -= existing.AmountGil;
+            }
+            withdrawAvail = Math.Max(0L, withdrawAvail);
+
+            if (withdrawAvail <= 0)
+            {
+                ImGui.TextColored(new Vector4(0.95f, 0.45f, 0.45f, 1f), "Available to withdraw: 0 Gil (use Loan to borrow).");
+            }
+            else if (validAmount && parsedAmount > withdrawAvail)
+            {
+                ImGui.TextColored(new Vector4(0.95f, 0.45f, 0.45f, 1f), $"Exceeds deposit balance ({withdrawAvail:N0} Gil available) — use Loan to borrow more.");
+            }
+            else
+            {
+                ImGui.TextDisabled($"Available to withdraw: {withdrawAvail:N0} Gil");
+            }
+        }
+
         if (kind == TransactionKind.Loan)
         {
             ImGui.SetNextItemWidth(100f);
@@ -373,7 +401,9 @@ public sealed class MainWindow : Window
         ImGui.InputText("Details", ref _logDetails, 240);
         ImGui.SameLine();
 
-        var canSave = validAmount && (kind is TransactionKind.Income or TransactionKind.Expense || !string.IsNullOrWhiteSpace(_logMember));
+        var canSave = validAmount &&
+            (kind is TransactionKind.Income or TransactionKind.Expense || !string.IsNullOrWhiteSpace(_logMember)) &&
+            (kind != TransactionKind.Withdrawal || parsedAmount <= withdrawAvail);
         ImGui.BeginDisabled(!canSave);
         if (ImGui.Button("Save Entry"))
         {

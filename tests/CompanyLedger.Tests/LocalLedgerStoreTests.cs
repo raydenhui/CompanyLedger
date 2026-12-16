@@ -146,4 +146,35 @@ public sealed class LocalLedgerStoreTests
                 TransactionKind.Withdrawal, "Krile Baldesion", string.Empty, "2026-12-03", 700_000)));
         Assert.Contains("use a loan", ex.Message, StringComparison.OrdinalIgnoreCase);
     }
+
+    [Fact]
+    public void DeleteTransaction_BlocksDeletingDepositWhenWithdrawnExceedsRemaining()
+    {
+        var store = new LocalLedgerStore();
+        var dep = store.AddTransaction(new FinanceTransactionDraft(
+            TransactionKind.Deposit, "Tataru Taru", string.Empty, "2026-12-01", 500_000));
+        Assert.Equal(500_000, store.GetMemberDepositBalance("tataru taru"));
+
+        // Overdraft with mixed casing & whitespace must be blocked
+        Assert.Throws<InvalidOperationException>(() =>
+            store.AddTransaction(new FinanceTransactionDraft(
+                TransactionKind.Withdrawal, " tataru taru ", string.Empty, "2026-12-02", 500_001)));
+
+        // Exact deposit balance withdrawal succeeds and leaves 0 available
+        var wd = store.AddTransaction(new FinanceTransactionDraft(
+            TransactionKind.Withdrawal, "tataru taru", string.Empty, "2026-12-02", 500_000));
+        Assert.Equal(0, store.GetMemberDepositBalance("Tataru Taru"));
+
+        // Even 1 Gil withdrawal now fails
+        Assert.Throws<InvalidOperationException>(() =>
+            store.AddTransaction(new FinanceTransactionDraft(
+                TransactionKind.Withdrawal, "Tataru Taru", string.Empty, "2026-12-03", 1)));
+
+        // Deleting the backing deposit is blocked while withdrawal exists
+        Assert.Throws<InvalidOperationException>(() => store.DeleteTransaction(dep.Id));
+
+        // Deleting the withdrawal first allows deleting the deposit cleanly
+        Assert.True(store.DeleteTransaction(wd.Id));
+        Assert.True(store.DeleteTransaction(dep.Id));
+    }
 }
