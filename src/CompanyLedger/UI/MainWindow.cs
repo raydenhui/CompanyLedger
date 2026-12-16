@@ -386,15 +386,22 @@ public sealed class MainWindow : Window
                 NoInterestDays: _logNoInterestDays,
                 Details: _logDetails.Trim());
 
-            _localStore.AddTransaction(draft);
-            if (_pendingDeltaId > 0)
+            try
             {
-                _localStore.MarkDeltaLinked(_pendingDeltaId);
-                _pendingDeltaId = 0;
+                _localStore.AddTransaction(draft);
+                if (_pendingDeltaId > 0)
+                {
+                    _localStore.MarkDeltaLinked(_pendingDeltaId);
+                    _pendingDeltaId = 0;
+                }
+                _logAmountText = string.Empty;
+                _logDetails = string.Empty;
+                SetStatus($"Saved {draft.Kind} ({draft.AmountGil:N0} Gil) locally.", false);
             }
-            _logAmountText = string.Empty;
-            _logDetails = string.Empty;
-            SetStatus($"Saved {draft.Kind} ({draft.AmountGil:N0} Gil) locally.", false);
+            catch (Exception ex)
+            {
+                SetStatus(ex.Message, true);
+            }
         }
         ImGui.EndDisabled();
 

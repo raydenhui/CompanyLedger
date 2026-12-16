@@ -217,10 +217,10 @@ public sealed class LocalLedgerStore
             throw new ArgumentOutOfRangeException(nameof(draft), "Transaction amount must be positive.");
 
         var member = draft.MemberName.Trim();
-        if (draft.Kind is TransactionKind.Deposit or TransactionKind.Loan or TransactionKind.Repayment &&
+        if (draft.Kind is TransactionKind.Deposit or TransactionKind.Withdrawal or TransactionKind.Loan or TransactionKind.Repayment &&
             string.IsNullOrEmpty(member))
         {
-            throw new ArgumentException("Member name is required for deposit, loan, or repayment.", nameof(draft));
+            throw new ArgumentException("Member name is required for deposit, withdrawal, loan, or repayment.", nameof(draft));
         }
 
         var utc = nowUtc ?? DateTimeOffset.UtcNow;
@@ -231,7 +231,7 @@ public sealed class LocalLedgerStore
         var resolvedScope = string.IsNullOrWhiteSpace(scope)
             ? draft.Kind switch
             {
-                TransactionKind.Deposit => "member_capital",
+                TransactionKind.Deposit or TransactionKind.Withdrawal => "member_capital",
                 TransactionKind.Loan or TransactionKind.Repayment => "pass_through",
                 _ => "operating",
             }
@@ -240,6 +240,7 @@ public sealed class LocalLedgerStore
         var (flow, impact) = draft.Kind switch
         {
             TransactionKind.Deposit => (draft.AmountGil, draft.AmountGil),
+            TransactionKind.Withdrawal => (-draft.AmountGil, -draft.AmountGil),
             TransactionKind.Income => (draft.AmountGil, draft.AmountGil),
             TransactionKind.Expense => (-draft.AmountGil, -draft.AmountGil),
             TransactionKind.Loan => (-draft.AmountGil, 0L),
@@ -251,6 +252,7 @@ public sealed class LocalLedgerStore
             ? draft.Kind switch
             {
                 TransactionKind.Deposit => "Member Deposit",
+                TransactionKind.Withdrawal => "Member Withdrawal",
                 TransactionKind.Loan => "Loan Issued",
                 TransactionKind.Repayment => "Loan Repayment",
                 _ => "Others",
@@ -259,6 +261,23 @@ public sealed class LocalLedgerStore
 
         lock (_gate)
         {
+            if (draft.Kind == TransactionKind.Withdrawal)
+            {
+                long avail = 0;
+                foreach (var existing in _data.Transactions)
+                {
+                    if (!string.Equals(existing.MemberName.Trim(), member, StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    if (existing.Kind == TransactionKind.Deposit) avail += existing.AmountGil;
+                    else if (existing.Kind == TransactionKind.Withdrawal) avail -= existing.AmountGil;
+                }
+                if (draft.AmountGil > avail)
+                {
+                    throw new InvalidOperationException(
+                        $"{member} has {Math.Max(0, avail):N0} Gil available to withdraw (requested {draft.AmountGil:N0} Gil); use a loan to borrow more.");
+                }
+            }
+
             var rec = new LocalTransactionRecord(
                 Id: _data.NextId++,
                 TxDate: dateIso,
@@ -423,6 +442,9 @@ public sealed class LocalLedgerStore
                 {
                     case TransactionKind.Deposit:
                         deposits += tx.AmountGil;
+                        break;
+                    case TransactionKind.Withdrawal:
+                        deposits -= tx.AmountGil;
                         break;
                     case TransactionKind.Loan:
                         borrowed += tx.AmountGil;
