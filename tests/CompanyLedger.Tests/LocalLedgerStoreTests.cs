@@ -121,4 +121,29 @@ public sealed class LocalLedgerStoreTests
         Assert.True(doc.RootElement.TryGetProperty("Voyages", out _));
         Assert.True(doc.RootElement.TryGetProperty("StockHistory", out _));
     }
+
+    [Fact]
+    public void AddTransaction_WithdrawalReducesNetDepositsAndBlocksOverdraft()
+    {
+        var store = new LocalLedgerStore();
+        store.AddTransaction(new FinanceTransactionDraft(
+            TransactionKind.Deposit, "Krile Baldesion", string.Empty, "2026-12-01", 1_000_000, Details: "Bank deposit"));
+
+        var wd = store.AddTransaction(new FinanceTransactionDraft(
+            TransactionKind.Withdrawal, "Krile Baldesion", string.Empty, "2026-12-02", 400_000, Details: "Craft gear"));
+        Assert.Equal("member_capital", wd.Scope);
+        Assert.Equal("Member Withdrawal", wd.Category);
+        Assert.Equal(-400_000, wd.ChestFlowGil);
+        Assert.Equal(-400_000, wd.AssetImpactGil);
+
+        var overview = store.ComputeOverview();
+        Assert.Equal(600_000, overview.MemberDepositsGil);
+        Assert.Equal(600_000, overview.ChestBalanceGil);
+        Assert.Equal(600_000, overview.TotalAssetsGil);
+
+        var ex = Assert.Throws<InvalidOperationException>(() =>
+            store.AddTransaction(new FinanceTransactionDraft(
+                TransactionKind.Withdrawal, "Krile Baldesion", string.Empty, "2026-12-03", 700_000)));
+        Assert.Contains("use a loan", ex.Message, StringComparison.OrdinalIgnoreCase);
+    }
 }

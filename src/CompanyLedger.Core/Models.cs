@@ -67,6 +67,7 @@ public enum TransactionKind
     Expense,
     Loan,
     Repayment,
+    Withdrawal,
 }
 
 public sealed record FinanceTransactionDraft(
