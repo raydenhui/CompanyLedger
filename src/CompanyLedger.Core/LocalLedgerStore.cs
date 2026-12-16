@@ -208,6 +208,30 @@ public sealed class LocalLedgerStore
         }
     }
 
+    public long GetMemberDepositBalance(string memberName)
+    {
+        if (string.IsNullOrWhiteSpace(memberName))
+            return 0;
+
+        lock (_gate)
+            return Math.Max(0L, GetMemberDepositBalanceUnlocked(memberName.Trim()));
+    }
+
+    private long GetMemberDepositBalanceUnlocked(string trimmedMemberName, long excludeTxId = 0)
+    {
+        long avail = 0;
+        foreach (var existing in _data.Transactions)
+        {
+            if (existing.Id == excludeTxId)
+                continue;
+            if (!string.Equals(existing.MemberName.Trim(), trimmedMemberName, StringComparison.OrdinalIgnoreCase))
+                continue;
+            if (existing.Kind == TransactionKind.Deposit) avail += existing.AmountGil;
+            else if (existing.Kind == TransactionKind.Withdrawal) avail -= existing.AmountGil;
+        }
+        return avail;
+    }
+
     public LocalTransactionRecord AddTransaction(
         FinanceTransactionDraft draft,
         DateTimeOffset? nowUtc = null,
@@ -263,14 +287,7 @@ public sealed class LocalLedgerStore
         {
             if (draft.Kind == TransactionKind.Withdrawal)
             {
-                long avail = 0;
-                foreach (var existing in _data.Transactions)
-                {
-                    if (!string.Equals(existing.MemberName.Trim(), member, StringComparison.OrdinalIgnoreCase))
-                        continue;
-                    if (existing.Kind == TransactionKind.Deposit) avail += existing.AmountGil;
-                    else if (existing.Kind == TransactionKind.Withdrawal) avail -= existing.AmountGil;
-                }
+                var avail = GetMemberDepositBalanceUnlocked(member);
                 if (draft.AmountGil > avail)
                 {
                     throw new InvalidOperationException(
@@ -302,10 +319,24 @@ public sealed class LocalLedgerStore
     {
         lock (_gate)
         {
-            var removed = _data.Transactions.RemoveAll(t => t.Id == id) > 0;
-            if (removed)
-                SaveToDisk();
-            return removed;
+            var idx = _data.Transactions.FindIndex(t => t.Id == id);
+            if (idx < 0)
+                return false;
+
+            var target = _data.Transactions[idx];
+            if (target.Kind == TransactionKind.Deposit)
+            {
+                var postBal = GetMemberDepositBalanceUnlocked(target.MemberName.Trim(), excludeTxId: id);
+                if (postBal < 0)
+                {
+                    throw new InvalidOperationException(
+                        $"Cannot delete deposit for {target.MemberName}: remaining withdrawn balance would be negative ({postBal:N0} Gil).");
+                }
+            }
+
+            _data.Transactions.RemoveAt(idx);
+            SaveToDisk();
+            return true;
         }
     }
 
