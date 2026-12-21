@@ -27,7 +27,6 @@ public sealed record LocalTransactionRecord(
     long AmountGil,
     long ChestFlowGil,
     long AssetImpactGil,
-    int NoInterestDays,
     string Details,
     DateTimeOffset CreatedAtUtc);
 
@@ -82,7 +81,6 @@ public sealed record LocalOverviewStats(
     long TotalAssetsGil,
     long ChestBalanceGil,
     long MemberDepositsGil,
-    long OutstandingLoansGil,
     long OperatingIncomeGil,
     long OperatingExpenseGil,
     long NetOperatingGil,
@@ -241,10 +239,10 @@ public sealed class LocalLedgerStore
             throw new ArgumentOutOfRangeException(nameof(draft), "Transaction amount must be positive.");
 
         var member = draft.MemberName.Trim();
-        if (draft.Kind is TransactionKind.Deposit or TransactionKind.Withdrawal or TransactionKind.Loan or TransactionKind.Repayment &&
+        if (draft.Kind is TransactionKind.Deposit or TransactionKind.Withdrawal &&
             string.IsNullOrEmpty(member))
         {
-            throw new ArgumentException("Member name is required for deposit, withdrawal, loan, or repayment.", nameof(draft));
+            throw new ArgumentException("Member name is required for deposit or withdrawal.", nameof(draft));
         }
 
         var utc = nowUtc ?? DateTimeOffset.UtcNow;
@@ -256,7 +254,6 @@ public sealed class LocalLedgerStore
             ? draft.Kind switch
             {
                 TransactionKind.Deposit or TransactionKind.Withdrawal => "member_capital",
-                TransactionKind.Loan or TransactionKind.Repayment => "pass_through",
                 _ => "operating",
             }
             : scope.Trim().ToLowerInvariant();
@@ -267,8 +264,6 @@ public sealed class LocalLedgerStore
             TransactionKind.Withdrawal => (-draft.AmountGil, -draft.AmountGil),
             TransactionKind.Income => (draft.AmountGil, draft.AmountGil),
             TransactionKind.Expense => (-draft.AmountGil, -draft.AmountGil),
-            TransactionKind.Loan => (-draft.AmountGil, 0L),
-            TransactionKind.Repayment => (draft.AmountGil, 0L),
             _ => throw new ArgumentOutOfRangeException(nameof(draft.Kind)),
         };
 
@@ -277,8 +272,6 @@ public sealed class LocalLedgerStore
             {
                 TransactionKind.Deposit => "Member Deposit",
                 TransactionKind.Withdrawal => "Member Withdrawal",
-                TransactionKind.Loan => "Loan Issued",
-                TransactionKind.Repayment => "Loan Repayment",
                 _ => "Others",
             }
             : draft.Category.Trim();
@@ -291,7 +284,7 @@ public sealed class LocalLedgerStore
                 if (draft.AmountGil > avail)
                 {
                     throw new InvalidOperationException(
-                        $"{member} has {Math.Max(0, avail):N0} Gil available to withdraw (requested {draft.AmountGil:N0} Gil); use a loan to borrow more.");
+                        $"{member} has {Math.Max(0, avail):N0} Gil available to withdraw (requested {draft.AmountGil:N0} Gil).");
                 }
             }
 
@@ -305,7 +298,6 @@ public sealed class LocalLedgerStore
                 AmountGil: draft.AmountGil,
                 ChestFlowGil: flow,
                 AssetImpactGil: impact,
-                NoInterestDays: Math.Max(0, draft.NoInterestDays),
                 Details: draft.Details.Trim(),
                 CreatedAtUtc: utc);
 
@@ -457,8 +449,6 @@ public sealed class LocalLedgerStore
             long chestBalance = 0;
             long totalAssets = 0;
             long deposits = 0;
-            long borrowed = 0;
-            long repaid = 0;
             long opIncome = 0;
             long opExpense = 0;
             long subCapex = 0;
@@ -476,12 +466,6 @@ public sealed class LocalLedgerStore
                         break;
                     case TransactionKind.Withdrawal:
                         deposits -= tx.AmountGil;
-                        break;
-                    case TransactionKind.Loan:
-                        borrowed += tx.AmountGil;
-                        break;
-                    case TransactionKind.Repayment:
-                        repaid += tx.AmountGil;
                         break;
                     case TransactionKind.Income:
                         if (!string.Equals(tx.Scope, "pass_through", StringComparison.OrdinalIgnoreCase))
@@ -503,7 +487,6 @@ public sealed class LocalLedgerStore
                 TotalAssetsGil: totalAssets,
                 ChestBalanceGil: chestBalance,
                 MemberDepositsGil: deposits,
-                OutstandingLoansGil: Math.Max(0, borrowed - repaid),
                 OperatingIncomeGil: opIncome,
                 OperatingExpenseGil: opExpense,
                 NetOperatingGil: opIncome - opExpense,
@@ -543,7 +526,7 @@ public sealed class LocalLedgerStore
         lock (_gate)
         {
             var sb = new StringBuilder();
-            sb.AppendLine("Id,Date,Kind,Scope,Category,Member,AmountGil,ChestFlowGil,AssetImpactGil,NoInterestDays,Details,CreatedAtUtc");
+            sb.AppendLine("Id,Date,Kind,Scope,Category,Member,AmountGil,ChestFlowGil,AssetImpactGil,Details,CreatedAtUtc");
             foreach (var t in _data.Transactions.OrderBy(static x => x.TxDate, StringComparer.Ordinal).ThenBy(static x => x.Id))
             {
                 sb.Append(t.Id.ToString(CultureInfo.InvariantCulture)).Append(',')
@@ -555,7 +538,6 @@ public sealed class LocalLedgerStore
                     .Append(t.AmountGil.ToString(CultureInfo.InvariantCulture)).Append(',')
                     .Append(t.ChestFlowGil.ToString(CultureInfo.InvariantCulture)).Append(',')
                     .Append(t.AssetImpactGil.ToString(CultureInfo.InvariantCulture)).Append(',')
-                    .Append(t.NoInterestDays.ToString(CultureInfo.InvariantCulture)).Append(',')
                     .Append(CsvEscape(t.Details)).Append(',')
                     .AppendLine(CsvEscape(t.CreatedAtUtc.ToString("O", CultureInfo.InvariantCulture)));
             }
@@ -616,7 +598,37 @@ public sealed class LocalLedgerStore
         try
         {
             var json = File.ReadAllText(filePath, Encoding.UTF8);
-            return JsonSerializer.Deserialize<LocalLedgerData>(json) ?? new LocalLedgerData();
+            var data = JsonSerializer.Deserialize<LocalLedgerData>(json) ?? new LocalLedgerData();
+            for (var i = 0; i < data.Transactions.Count; i++)
+            {
+                var t = data.Transactions[i];
+                var rawKind = (int)t.Kind;
+                if (rawKind == 3)
+                {
+                    data.Transactions[i] = t with
+                    {
+                        Kind = TransactionKind.Expense,
+                        Scope = "operating",
+                        Category = "Others",
+                        ChestFlowGil = -Math.Abs(t.AmountGil),
+                        AssetImpactGil = -Math.Abs(t.AmountGil),
+                        Details = string.IsNullOrWhiteSpace(t.Details) ? "Legacy Loan" : t.Details,
+                    };
+                }
+                else if (rawKind == 4)
+                {
+                    data.Transactions[i] = t with
+                    {
+                        Kind = TransactionKind.Income,
+                        Scope = "operating",
+                        Category = "Others",
+                        ChestFlowGil = Math.Abs(t.AmountGil),
+                        AssetImpactGil = Math.Abs(t.AmountGil),
+                        Details = string.IsNullOrWhiteSpace(t.Details) ? "Legacy Loan Repayment" : t.Details,
+                    };
+                }
+            }
+            return data;
         }
         catch (Exception)
         {

@@ -41,7 +41,7 @@ public sealed class ServerSyncClientTests
             return new HttpResponseMessage(HttpStatusCode.OK)
             {
                 Content = new StringContent(
-                    "{\"fc_name\":\"Seventh Dawn\",\"world\":\"Balmung\",\"total_records\":69,\"total_assets_gil\":12500000,\"chest_balance_gil\":12500000,\"member_deposits_gil\":50000000,\"outstanding_loans_gil\":0,\"net_operating_gil\":-37500000,\"reconciliation_ok\":true}",
+                    "{\"fc_name\":\"Seventh Dawn\",\"world\":\"Balmung\",\"total_records\":69,\"total_assets_gil\":12500000,\"chest_balance_gil\":12500000,\"member_deposits_gil\":50000000,\"net_operating_gil\":-37500000,\"reconciliation_ok\":true}",
                     Encoding.UTF8,
                     "application/json"),
             };
@@ -115,7 +115,7 @@ public sealed class ServerSyncClientTests
         var txErr = await errClient.PostTransactionAsync(
             "http://127.0.0.1:8080",
             "cl_super_secret_token",
-            new ServerTransactionRequest("deposit", "", "", "Tataru Taru", 1000, "2026-12-11", 0, "Test"));
+            new ServerTransactionRequest("deposit", "", "", "Tataru Taru", 1000, "2026-12-11", "Test"));
         Assert.False(txErr.Success);
         Assert.Contains("401", txErr.Message);
         Assert.DoesNotContain("cl_super_secret_token", txErr.Message);

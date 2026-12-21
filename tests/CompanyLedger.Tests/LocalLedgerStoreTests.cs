@@ -16,14 +16,13 @@ public sealed class LocalLedgerStoreTests
             store.AddTransaction(new FinanceTransactionDraft(
                 TransactionKind.Expense, string.Empty, "Submarine / Workshop", "2026-12-02", 2_000_000, Details: "Parts"));
             store.AddTransaction(new FinanceTransactionDraft(
-                TransactionKind.Loan, "Urianger Augurelt", string.Empty, "2026-12-03", 1_000_000, NoInterestDays: 14, Details: "Gear"));
+                TransactionKind.Expense, string.Empty, "Others", "2026-12-03", 1_000_000, Details: "Event prize"));
 
             var overview = store.ComputeOverview();
             Assert.Equal(3, overview.TotalRecords);
             Assert.Equal(10_000_000, overview.MemberDepositsGil);
             Assert.Equal(7_000_000, overview.ChestBalanceGil);
-            Assert.Equal(8_000_000, overview.TotalAssetsGil);
-            Assert.Equal(1_000_000, overview.OutstandingLoansGil);
+            Assert.Equal(7_000_000, overview.TotalAssetsGil);
             Assert.Equal(2_000_000, overview.SubCapexGil);
 
             var matched = store.RecordAudit(7_000_000, "Tataru Taru", "Clean");
@@ -40,7 +39,7 @@ public sealed class LocalLedgerStoreTests
             Assert.Equal(2, reloaded.GetAudits().Count);
             var csv = reloaded.ExportTransactionsCsv();
             Assert.Contains("Submarine / Workshop", csv);
-            Assert.Contains("Urianger Augurelt", csv);
+            Assert.Contains("Event prize", csv);
         }
         finally
         {
@@ -144,7 +143,8 @@ public sealed class LocalLedgerStoreTests
         var ex = Assert.Throws<InvalidOperationException>(() =>
             store.AddTransaction(new FinanceTransactionDraft(
                 TransactionKind.Withdrawal, "Krile Baldesion", string.Empty, "2026-12-03", 700_000)));
-        Assert.Contains("use a loan", ex.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("600,000", ex.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("loan", ex.Message, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
@@ -176,5 +176,41 @@ public sealed class LocalLedgerStoreTests
         // Deleting the withdrawal first allows deleting the deposit cleanly
         Assert.True(store.DeleteTransaction(wd.Id));
         Assert.True(store.DeleteTransaction(dep.Id));
+    }
+
+    [Fact]
+    public void LoadFromDisk_ConvertsLegacyLoanAndRepaymentKindsToOperatingExpenseAndIncome()
+    {
+        var tempPath = Path.Combine(Path.GetTempPath(), $"cl-legacy-{Guid.NewGuid():N}.json");
+        try
+        {
+            const string legacyJson = """
+            {
+              "Version": 1,
+              "NextId": 3,
+              "Transactions": [
+                {"Id": 1, "TxDate": "2026-01-01", "Kind": 3, "Scope": "pass_through", "Category": "Loan Issued", "MemberName": "Tataru Taru", "AmountGil": 500000, "ChestFlowGil": -500000, "AssetImpactGil": 0, "Details": "", "CreatedAtUtc": "2026-01-01T00:00:00Z"},
+                {"Id": 2, "TxDate": "2026-01-02", "Kind": 4, "Scope": "pass_through", "Category": "Loan Repayment", "MemberName": "Tataru Taru", "AmountGil": 500000, "ChestFlowGil": 500000, "AssetImpactGil": 0, "Details": "", "CreatedAtUtc": "2026-01-02T00:00:00Z"}
+              ]
+            }
+            """;
+            File.WriteAllText(tempPath, legacyJson);
+
+            var store = new LocalLedgerStore(tempPath);
+            var txs = store.GetTransactions();
+            Assert.Equal(2, txs.Count);
+            Assert.Equal(TransactionKind.Expense, txs[0].Kind);
+            Assert.Equal("operating", txs[0].Scope);
+            Assert.Equal(-500_000, txs[0].AssetImpactGil);
+            Assert.Equal("Legacy Loan", txs[0].Details);
+            Assert.Equal(TransactionKind.Income, txs[1].Kind);
+            Assert.Equal("operating", txs[1].Scope);
+            Assert.Equal(500_000, txs[1].AssetImpactGil);
+            Assert.Equal("Legacy Loan Repayment", txs[1].Details);
+        }
+        finally
+        {
+            if (File.Exists(tempPath)) File.Delete(tempPath);
+        }
     }
 }

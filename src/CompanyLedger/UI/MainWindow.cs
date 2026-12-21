@@ -4,6 +4,7 @@ namespace CompanyLedger.UI;
 
 public sealed class MainWindow : Window
 {
+    private static readonly TransactionKind[] TransactionKinds = Enum.GetValues<TransactionKind>();
     private static readonly string[] TransactionKindNames = Enum.GetNames<TransactionKind>();
 
     private static readonly string[] SyncModeLabels =
@@ -45,7 +46,6 @@ public sealed class MainWindow : Window
     private int _expenseCategoryIdx = 2; // Consumables Buying
     private string _logMember = string.Empty;
     private string _logAmountText = string.Empty;
-    private int _logNoInterestDays = 14;
     private string _logDate = DateTimeOffset.Now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
     private string _logDetails = string.Empty;
     private long _pendingDeltaId;
@@ -307,7 +307,7 @@ public sealed class MainWindow : Window
                 ImGui.SameLine();
                 if (ImGui.SmallButton($"Prefill Log##delta{d.Id}"))
                 {
-                    _txKindIndex = d.DeltaGil >= 0 ? (int)TransactionKind.Income : (int)TransactionKind.Expense;
+                    _txKindIndex = Array.IndexOf(TransactionKinds, d.DeltaGil >= 0 ? TransactionKind.Income : TransactionKind.Expense);
                     _logAmountText = Math.Abs(d.DeltaGil).ToString(CultureInfo.InvariantCulture);
                     _logDate = d.ObservedAtUtc.ToLocalTime().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
                     _logDetails = $"Observed Chest delta ({sign}{d.DeltaGil:N0} Gil)";
@@ -325,7 +325,7 @@ public sealed class MainWindow : Window
         ImGui.TextUnformatted("Record Local Transaction (supports 450k, 1.5m, 1,250,000):");
         ImGui.SetNextItemWidth(160f);
         ImGui.Combo("Type", ref _txKindIndex, TransactionKindNames, TransactionKindNames.Length);
-        var kind = (TransactionKind)Math.Clamp(_txKindIndex, 0, TransactionKindNames.Length - 1);
+        var kind = TransactionKinds[Math.Clamp(_txKindIndex, 0, TransactionKinds.Length - 1)];
 
         string selectedCategory = string.Empty;
         if (kind == TransactionKind.Income)
@@ -378,23 +378,16 @@ public sealed class MainWindow : Window
 
             if (withdrawAvail <= 0)
             {
-                ImGui.TextColored(new Vector4(0.95f, 0.45f, 0.45f, 1f), "Available to withdraw: 0 Gil (use Loan to borrow).");
+                ImGui.TextColored(new Vector4(0.95f, 0.45f, 0.45f, 1f), "Available to withdraw: 0 Gil.");
             }
             else if (validAmount && parsedAmount > withdrawAvail)
             {
-                ImGui.TextColored(new Vector4(0.95f, 0.45f, 0.45f, 1f), $"Exceeds deposit balance ({withdrawAvail:N0} Gil available) — use Loan to borrow more.");
+                ImGui.TextColored(new Vector4(0.95f, 0.45f, 0.45f, 1f), $"Exceeds deposit balance ({withdrawAvail:N0} Gil available).");
             }
             else
             {
                 ImGui.TextDisabled($"Available to withdraw: {withdrawAvail:N0} Gil");
             }
-        }
-
-        if (kind == TransactionKind.Loan)
-        {
-            ImGui.SetNextItemWidth(100f);
-            ImGui.InputInt("Grace Days", ref _logNoInterestDays);
-            _logNoInterestDays = Math.Clamp(_logNoInterestDays, 0, 365);
         }
 
         ImGui.SetNextItemWidth(340f);
@@ -413,7 +406,6 @@ public sealed class MainWindow : Window
                 Category: selectedCategory,
                 DateIso: string.IsNullOrWhiteSpace(_logDate) ? DateTimeOffset.Now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) : _logDate.Trim(),
                 AmountGil: parsedAmount,
-                NoInterestDays: _logNoInterestDays,
                 Details: _logDetails.Trim());
 
             try

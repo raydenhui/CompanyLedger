@@ -62,12 +62,10 @@ public sealed record SubmarineSnapshot(
 
 public enum TransactionKind
 {
-    Deposit,
-    Income,
-    Expense,
-    Loan,
-    Repayment,
-    Withdrawal,
+    Deposit = 0,
+    Income = 1,
+    Expense = 2,
+    Withdrawal = 5,
 }
 
 public sealed record FinanceTransactionDraft(
@@ -76,7 +74,6 @@ public sealed record FinanceTransactionDraft(
     string Category,
     string DateIso,
     long AmountGil,
-    int NoInterestDays = 0,
     string Details = "");
 
 public enum StorageMode
@@ -112,7 +109,6 @@ public sealed record ServerOverviewDto(
     [property: JsonPropertyName("total_assets_gil")] long TotalAssetsGil,
     [property: JsonPropertyName("chest_balance_gil")] long ChestBalanceGil,
     [property: JsonPropertyName("member_deposits_gil")] long MemberDepositsGil,
-    [property: JsonPropertyName("outstanding_loans_gil")] long OutstandingLoansGil,
     [property: JsonPropertyName("net_operating_gil")] long NetOperatingGil,
     [property: JsonPropertyName("reconciliation_ok")] bool ReconciliationOk,
     [property: JsonPropertyName("latest_audit")] ServerAuditRecordDto? LatestAudit);
@@ -124,7 +120,6 @@ public sealed record ServerTransactionRequest(
     [property: JsonPropertyName("member_name")] string MemberName,
     [property: JsonPropertyName("amount_gil")] long AmountGil,
     [property: JsonPropertyName("tx_date")] string TxDate,
-    [property: JsonPropertyName("no_interest_days")] int NoInterestDays,
     [property: JsonPropertyName("details")] string Details,
     [property: JsonPropertyName("source")] string Source = "plugin");
 
