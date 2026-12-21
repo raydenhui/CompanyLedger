@@ -13,9 +13,10 @@ CompanyLedger/
 │   │   ├── GilParser.cs             # Offline Gil shorthand parser (450k, 1.5m, 1,250,000 Gil)
 │   │   ├── ItemIds.cs               # MRM (10373), Ceruleum Tank (10155), 24 repairs/cycle
 │   │   ├── LocalLedgerStore.cs      # Atomic PC-local audit, delta, tx, voyage, stock & JSON export
-│   │   ├── Models.cs                # Snapshots, StorageMode, SyncResult, and Server DTOs
+│   │   ├── Models.cs                # Snapshots, FcProfileKey/State, StorageMode, SyncResult & DTOs
+│   │   ├── MultiFcLedgerManager.cs  # Isolated per-FC history-<fcKey>.json stores & legacy migration
 │   │   ├── SalvageValuation.cs      # Vendor Gil calculation (`PriceLow >= 1000` heuristic)
-│   │   ├── ServerSyncClient.cs      # Async HttpClient for CompanyLedger-Server `/api/v1/`
+│   │   ├── ServerSyncClient.cs      # Async HttpClient for `/api/v1/` with `X-FC-ID` routing
 │   │   └── SubmarineFormatter.cs    # Part codes (W/U/S/C/Y/+), route letters, timers & local clock time
 │   └── CompanyLedger/               # Dalamud API 15 plugin (`net10.0-windows7.0`, `win-x64`)
 │       ├── Game/

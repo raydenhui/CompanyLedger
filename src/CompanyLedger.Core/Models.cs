@@ -164,6 +164,48 @@ public sealed record ServerSubmarineSyncRequest(
     [property: JsonPropertyName("fleet")] IReadOnlyList<ServerSubmarineDto> Fleet,
     [property: JsonPropertyName("stock")] ServerStockDto? Stock);
 
+public static class FcProfileKey
+{
+    public const string Default = "default";
+
+    public static string FromFcId(ulong fcId) => fcId == 0 ? Default : $"fc:{fcId}";
+
+    public static string FileSafeSuffix(string fcKey)
+    {
+        if (string.IsNullOrWhiteSpace(fcKey) || string.Equals(fcKey, Default, StringComparison.OrdinalIgnoreCase))
+            return string.Empty;
+        var cleaned = new string(fcKey.Where(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_').ToArray());
+        return string.IsNullOrWhiteSpace(cleaned) ? string.Empty : cleaned;
+    }
+}
+
+public sealed class FcProfileState
+{
+    public string FcKey { get; set; } = FcProfileKey.Default;
+    public FreeCompanyInfo? FcInfo { get; set; }
+    public ChestSnapshot? LastChest { get; set; }
+    public List<SubmarineSnapshot> CachedSubmarines { get; set; } = [];
+    public List<GilDeltaRecord> RecentGilDeltas { get; set; } = [];
+    public string ServerUrlOverride { get; set; } = string.Empty;
+    public string ServerApiKeyOverride { get; set; } = string.Empty;
+    public string ServerFcId { get; set; } = string.Empty;
+    public bool EnableWorkshopTracking { get; set; } = true;
+}
+
+public sealed record ServerCategoryDto(
+    [property: JsonPropertyName("id")] long Id,
+    [property: JsonPropertyName("kind")] string Kind,
+    [property: JsonPropertyName("name")] string Name,
+    [property: JsonPropertyName("is_workshop_metric")] bool IsWorkshopMetric);
+
+public sealed record ServerWorkspaceDto(
+    [property: JsonPropertyName("id")] long Id,
+    [property: JsonPropertyName("slug")] string Slug,
+    [property: JsonPropertyName("fc_game_id")] string? FcGameId,
+    [property: JsonPropertyName("fc_name")] string FcName,
+    [property: JsonPropertyName("world")] string World,
+    [property: JsonPropertyName("preset")] string Preset);
+
 public sealed record ServerSubmarineSyncResponse(
     [property: JsonPropertyName("ok")] bool Ok,
     [property: JsonPropertyName("fleet_slots_synced")] int FleetSlotsSynced,

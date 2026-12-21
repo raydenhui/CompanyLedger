@@ -470,13 +470,13 @@ public sealed class LocalLedgerStore
                     case TransactionKind.Income:
                         if (!string.Equals(tx.Scope, "pass_through", StringComparison.OrdinalIgnoreCase))
                             opIncome += tx.AmountGil;
-                        if (string.Equals(tx.Category, "Submarine / Workshop", StringComparison.OrdinalIgnoreCase))
+                        if (IsWorkshopCategory(tx.Category))
                             subRevenue += tx.AmountGil;
                         break;
                     case TransactionKind.Expense:
                         if (!string.Equals(tx.Scope, "pass_through", StringComparison.OrdinalIgnoreCase))
                             opExpense += tx.AmountGil;
-                        if (string.Equals(tx.Category, "Submarine / Workshop", StringComparison.OrdinalIgnoreCase))
+                        if (IsWorkshopCategory(tx.Category))
                             subCapex += tx.AmountGil;
                         break;
                 }
@@ -561,6 +561,14 @@ public sealed class LocalLedgerStore
             };
             return JsonSerializer.Serialize(payload, BackupJsonOptions);
         }
+    }
+
+    private static bool IsWorkshopCategory(string? category)
+    {
+        if (string.IsNullOrWhiteSpace(category))
+            return false;
+        return string.Equals(category, "Submarine / Workshop", StringComparison.OrdinalIgnoreCase) ||
+               string.Equals(category, "Submarines / Workshop", StringComparison.OrdinalIgnoreCase);
     }
 
     private static string BuildVoyageDedupeKey(SubmarineSnapshot sub)

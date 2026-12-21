@@ -15,12 +15,12 @@ public sealed class TrackerService : IDisposable
     private readonly CompanyChestReader _chestReader;
     private readonly WorkshopSubmersibleReader _subReader;
     private readonly ServerSyncClient _serverClient;
-    private readonly LocalLedgerStore _localStore;
-    private readonly ChestDeltaTracker _deltaTracker;
+    private readonly MultiFcLedgerManager _ledgerManager;
+    private readonly Dictionary<string, ChestDeltaTracker> _deltaTrackers = new(StringComparer.OrdinalIgnoreCase);
 
     private DateTimeOffset _lastPollUtc = DateTimeOffset.MinValue;
     private DateTimeOffset _lastSavedUtc = DateTimeOffset.MinValue;
-    private string _lastServerSubSyncSignature = string.Empty;
+    private readonly Dictionary<string, string> _lastServerSubSyncSignatures = new(StringComparer.OrdinalIgnoreCase);
     private bool _dirty;
     private bool _disposed;
 
@@ -34,7 +34,7 @@ public sealed class TrackerService : IDisposable
         CompanyChestReader chestReader,
         WorkshopSubmersibleReader subReader,
         ServerSyncClient serverClient,
-        LocalLedgerStore localStore)
+        MultiFcLedgerManager ledgerManager)
     {
         _pluginInterface = pluginInterface;
         _framework = framework;
@@ -45,16 +45,30 @@ public sealed class TrackerService : IDisposable
         _chestReader = chestReader;
         _subReader = subReader;
         _serverClient = serverClient;
-        _localStore = localStore;
-        _deltaTracker = new ChestDeltaTracker(50, config.RecentGilDeltas);
+        _ledgerManager = ledgerManager;
+
+        ActiveFcKey = FcProfileKey.FromFcId(_config.LastFcInfo?.Id ?? 0);
+        _ = _config.GetOrCreateProfile(ActiveFcKey);
 
         _framework.Update += OnFrameworkUpdate;
     }
 
+    public string ActiveFcKey { get; private set; }
+    public FcProfileState ActiveProfile => _config.GetOrCreateProfile(ActiveFcKey);
     public bool IsInWorkshopNow { get; private set; }
     public bool IsChestGilLoadedNow { get; private set; }
     public string LastSyncStatus { get; private set; } = string.Empty;
     public DateTimeOffset? LastSyncTimeUtc { get; private set; }
+
+    private ChestDeltaTracker GetDeltaTracker(FcProfileState profile)
+    {
+        if (!_deltaTrackers.TryGetValue(profile.FcKey, out var tracker))
+        {
+            tracker = new ChestDeltaTracker(50, profile.RecentGilDeltas);
+            _deltaTrackers[profile.FcKey] = tracker;
+        }
+        return tracker;
+    }
 
     public string CurrentCharacterName
     {
@@ -91,52 +105,73 @@ public sealed class TrackerService : IDisposable
         try
         {
             var fc = _chestReader.ReadFreeCompanyInfo();
-            if (fc is not null && fc != _config.LastFcInfo)
+            if (fc is not null)
             {
+                ActiveFcKey = FcProfileKey.FromFcId(fc.Id);
+            }
+
+            var profile = _config.GetOrCreateProfile(ActiveFcKey);
+            var localStore = _ledgerManager.GetStore(ActiveFcKey);
+
+            if (fc is not null && fc != profile.FcInfo)
+            {
+                profile.FcInfo = fc;
                 _config.LastFcInfo = fc;
                 _dirty = true;
             }
 
-            var (chestGilLoaded, chest) = _chestReader.TryReadChestSnapshot(_config.LastChest);
+            var (chestGilLoaded, chest) = _chestReader.TryReadChestSnapshot(profile.LastChest);
             IsChestGilLoadedNow = chestGilLoaded;
 
             if (chest is not null)
             {
                 if (chestGilLoaded)
                 {
-                    var delta = _deltaTracker.Observe(chest.Gil, now);
+                    var deltaTracker = GetDeltaTracker(profile);
+                    var delta = deltaTracker.Observe(chest.Gil, now);
                     if (delta is not null)
                     {
-                        _config.RecentGilDeltas = _deltaTracker.History.ToList();
+                        profile.RecentGilDeltas = deltaTracker.History.ToList();
+                        _config.RecentGilDeltas = profile.RecentGilDeltas;
                         _dirty = true;
                         if (_config.SyncMode == StorageMode.StandaloneLocal)
-                            _localStore.RecordObservedDelta(delta.PreviousGil, delta.NewGil, CurrentCharacterName, delta.TimestampUtc);
+                            localStore.RecordObservedDelta(delta.PreviousGil, delta.NewGil, CurrentCharacterName, delta.TimestampUtc);
                         else
-                            SyncDeltaIfEnabled(delta);
+                            SyncDeltaIfEnabled(profile, delta);
                     }
                 }
 
-                if (_config.LastChest is null ||
-                    _config.LastChest.Gil != chest.Gil ||
-                    _config.LastChest.ChestMrmCount != chest.ChestMrmCount ||
-                    _config.LastChest.BagMrmCount != chest.BagMrmCount ||
-                    _config.LastChest.ChestCeruleumCount != chest.ChestCeruleumCount ||
-                    _config.LastChest.BagCeruleumCount != chest.BagCeruleumCount)
+                if (profile.LastChest is null ||
+                    profile.LastChest.Gil != chest.Gil ||
+                    profile.LastChest.ChestMrmCount != chest.ChestMrmCount ||
+                    profile.LastChest.BagMrmCount != chest.BagMrmCount ||
+                    profile.LastChest.ChestCeruleumCount != chest.ChestCeruleumCount ||
+                    profile.LastChest.BagCeruleumCount != chest.BagCeruleumCount)
                 {
+                    profile.LastChest = chest;
                     _config.LastChest = chest;
-                    _localStore.RecordStockIfChanged(chest);
+                    localStore.RecordStockIfChanged(chest);
                     _dirty = true;
                 }
             }
 
-            var workshopSubs = _subReader.TryReadWorkshopSubmarines();
-            IsInWorkshopNow = workshopSubs is not null;
-            if (workshopSubs is not null && workshopSubs.Count > 0)
+            var workshopEnabled = _config.EnableWorkshopTrackingGlobal && profile.EnableWorkshopTracking;
+            if (workshopEnabled)
             {
-                _config.CachedSubmarines = workshopSubs;
-                _localStore.RecordSubmarineVoyages(workshopSubs, now);
-                SyncWorkshopIfEnabled(workshopSubs, _config.LastChest, now);
-                _dirty = true;
+                var workshopSubs = _subReader.TryReadWorkshopSubmarines();
+                IsInWorkshopNow = workshopSubs is not null;
+                if (workshopSubs is not null && workshopSubs.Count > 0)
+                {
+                    profile.CachedSubmarines = workshopSubs;
+                    _config.CachedSubmarines = workshopSubs;
+                    localStore.RecordSubmarineVoyages(workshopSubs, now);
+                    SyncWorkshopIfEnabled(profile, workshopSubs, profile.LastChest, now);
+                    _dirty = true;
+                }
+            }
+            else
+            {
+                IsInWorkshopNow = false;
             }
 
             if (_dirty && (force || (now - _lastSavedUtc) >= TimeSpan.FromSeconds(15)))
@@ -152,18 +187,15 @@ public sealed class TrackerService : IDisposable
         }
     }
 
-    private void SyncDeltaIfEnabled(GilDeltaRecord delta)
+    private void SyncDeltaIfEnabled(FcProfileState profile, GilDeltaRecord delta)
     {
-        if (_config.SyncMode != StorageMode.SelfHostedServer ||
-            !_config.AutoSyncServerOnDelta ||
-            string.IsNullOrWhiteSpace(_config.ServerUrl) ||
-            string.IsNullOrWhiteSpace(_config.ServerApiKey))
-        {
+        if (_config.SyncMode != StorageMode.SelfHostedServer || !_config.AutoSyncServerOnDelta)
             return;
-        }
 
-        var url = _config.ServerUrl;
-        var key = _config.ServerApiKey;
+        var (url, key, fcId, fcGameId) = _config.ResolveServerSettings(profile);
+        if (string.IsNullOrWhiteSpace(url) || string.IsNullOrWhiteSpace(key))
+            return;
+
         var req = new ServerDeltaRequest(
             ObservedAt: delta.TimestampUtc.ToString("O", CultureInfo.InvariantCulture),
             PreviousGil: delta.PreviousGil,
@@ -176,7 +208,7 @@ public sealed class TrackerService : IDisposable
         {
             try
             {
-                var res = await _serverClient.PostGilDeltaAsync(url, key, req).ConfigureAwait(false);
+                var res = await _serverClient.PostGilDeltaAsync(url, key, req, fcId: fcId, fcGameId: fcGameId).ConfigureAwait(false);
                 LastSyncTimeUtc = DateTimeOffset.UtcNow;
                 LastSyncStatus = res.Message;
                 if (!res.Success)
@@ -190,30 +222,27 @@ public sealed class TrackerService : IDisposable
         });
     }
 
-    private void SyncWorkshopIfEnabled(List<SubmarineSnapshot> subs, ChestSnapshot? chest, DateTimeOffset now)
+    private void SyncWorkshopIfEnabled(FcProfileState profile, List<SubmarineSnapshot> subs, ChestSnapshot? chest, DateTimeOffset now)
     {
-        if (_config.SyncMode != StorageMode.SelfHostedServer ||
-            !_config.AutoSyncServerOnWorkshop ||
-            string.IsNullOrWhiteSpace(_config.ServerUrl) ||
-            string.IsNullOrWhiteSpace(_config.ServerApiKey))
-        {
+        if (_config.SyncMode != StorageMode.SelfHostedServer || !_config.AutoSyncServerOnWorkshop)
             return;
-        }
+
+        var (url, key, fcId, fcGameId) = _config.ResolveServerSettings(profile);
+        if (string.IsNullOrWhiteSpace(url) || string.IsNullOrWhiteSpace(key))
+            return;
 
         var sig = BuildWorkshopSignature(subs, chest);
-        if (sig == _lastServerSubSyncSignature)
+        if (_lastServerSubSyncSignatures.TryGetValue(profile.FcKey, out var prevSig) && sig == prevSig)
             return;
-        _lastServerSubSyncSignature = sig;
+        _lastServerSubSyncSignatures[profile.FcKey] = sig;
 
-        var url = _config.ServerUrl;
-        var key = _config.ServerApiKey;
         var req = BuildSubmarineSyncRequest(subs, chest, CurrentCharacterName, now);
 
         _ = Task.Run(async () =>
         {
             try
             {
-                var res = await _serverClient.SyncSubmarinesAsync(url, key, req).ConfigureAwait(false);
+                var res = await _serverClient.SyncSubmarinesAsync(url, key, req, fcId: fcId, fcGameId: fcGameId).ConfigureAwait(false);
                 LastSyncTimeUtc = DateTimeOffset.UtcNow;
                 LastSyncStatus = res.Message;
                 if (!res.Success)
