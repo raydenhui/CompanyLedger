@@ -13,28 +13,15 @@ public sealed class MainWindow : Window
         "CompanyLedger-Server (Companion)",
     ];
 
-    private static readonly string[] IncomeCategories =
-    [
-        "Submarine / Workshop",
-        "Market Board / Crafting",
-        "Others",
-    ];
-
-    private static readonly string[] ExpenseCategories =
-    [
-        "Submarine / Workshop",
-        "Housing",
-        "Consumables Buying",
-        "Member Continuing Fund",
-        "Others",
-    ];
-
     private readonly IDalamudPluginInterface _pluginInterface;
     private readonly Configuration _config;
     private readonly TrackerService _tracker;
     private readonly ServerSyncClient _serverClient;
-    private readonly LocalLedgerStore _localStore;
+    private readonly MultiFcLedgerManager _ledgerManager;
 
+    private string _selectedFcKey = string.Empty;
+    private string _newCategoryText = string.Empty;
+    private int _newCategoryKindIdx;
     private string _auditNotes = string.Empty;
     private string _statusMessage = string.Empty;
     private bool _statusIsError;
@@ -43,7 +30,7 @@ public sealed class MainWindow : Window
     // Quick Log form state (Standalone mode)
     private int _txKindIndex = 1; // Income by default
     private int _incomeCategoryIdx;
-    private int _expenseCategoryIdx = 2; // Consumables Buying
+    private int _expenseCategoryIdx;
     private string _logMember = string.Empty;
     private string _logAmountText = string.Empty;
     private string _logDate = DateTimeOffset.Now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
@@ -51,7 +38,8 @@ public sealed class MainWindow : Window
     private long _pendingDeltaId;
     private int _historySubTab;
 
-    // Cached local history views refreshed only when LocalLedgerStore.Revision changes.
+    // Cached local history views refreshed only when FC key or LocalLedgerStore.Revision changes.
+    private string _cachedFcKey = string.Empty;
     private long _cachedLocalRevision = -1;
     private LocalOverviewStats? _cachedOverview;
     private LocalFleetStats? _cachedFleetStats;
@@ -65,14 +53,15 @@ public sealed class MainWindow : Window
         Configuration config,
         TrackerService tracker,
         ServerSyncClient serverClient,
-        LocalLedgerStore localStore)
+        MultiFcLedgerManager ledgerManager)
         : base("CompanyLedger — FC Finance & Submersibles###CompanyLedgerMain")
     {
         _pluginInterface = pluginInterface;
         _config = config;
         _tracker = tracker;
         _serverClient = serverClient;
-        _localStore = localStore;
+        _ledgerManager = ledgerManager;
+        _selectedFcKey = _tracker.ActiveFcKey;
 
         SizeConstraints = new WindowSizeConstraints
         {
@@ -80,6 +69,23 @@ public sealed class MainWindow : Window
             MaximumSize = new Vector2(1440, 1020),
         };
     }
+
+    private string EffectiveFcKey
+    {
+        get
+        {
+            if (string.IsNullOrWhiteSpace(_selectedFcKey) || !_config.FcProfiles.ContainsKey(_selectedFcKey))
+                _selectedFcKey = _tracker.ActiveFcKey;
+            return _selectedFcKey;
+        }
+    }
+
+    private FcProfileState SelectedProfile => _config.GetOrCreateProfile(EffectiveFcKey);
+
+    private LocalLedgerStore SelectedStore => _ledgerManager.GetStore(EffectiveFcKey);
+
+    private bool WorkshopEnabledForSelected =>
+        _config.EnableWorkshopTrackingGlobal && SelectedProfile.EnableWorkshopTracking;
 
     public override void Draw()
     {
@@ -109,7 +115,7 @@ public sealed class MainWindow : Window
             ImGui.EndTabItem();
         }
 
-        if (ImGui.BeginTabItem("Workshop"))
+        if (WorkshopEnabledForSelected && ImGui.BeginTabItem("Workshop"))
         {
             DrawStandaloneWorkshopTab();
             ImGui.EndTabItem();
@@ -146,23 +152,52 @@ public sealed class MainWindow : Window
 
     private void DrawHeaderBar()
     {
-        var fc = _config.LastFcInfo;
+        var profile = SelectedProfile;
+        var fc = profile.FcInfo;
         var modeIdx = Math.Clamp((int)_config.SyncMode, 0, SyncModeLabels.Length - 1);
         var modeTag = SyncModeLabels[modeIdx];
+        var isLive = string.Equals(profile.FcKey, _tracker.ActiveFcKey, StringComparison.OrdinalIgnoreCase);
         var fcLabel = fc is not null
             ? $"{fc.Name} (Rank {fc.Rank} · {fc.OnlineMembers}/{fc.TotalMembers} online) · [{modeTag}]"
             : $"Free Company info unavailable · [{modeTag}]";
 
         ImGui.TextUnformatted(fcLabel);
+        if (_config.FcProfiles.Count > 1)
+        {
+            var keys = _config.FcProfiles.Keys.OrderBy(static k => k, StringComparer.OrdinalIgnoreCase).ToList();
+            var labels = keys.Select(k =>
+            {
+                var p = _config.FcProfiles[k];
+                var name = p.FcInfo?.Name ?? k;
+                return string.Equals(k, _tracker.ActiveFcKey, StringComparison.OrdinalIgnoreCase)
+                    ? $"{name} [LIVE]"
+                    : name;
+            }).ToArray();
+            var selIdx = Math.Max(0, keys.FindIndex(k => string.Equals(k, EffectiveFcKey, StringComparison.OrdinalIgnoreCase)));
+            ImGui.SetNextItemWidth(220f);
+            if (ImGui.Combo("Active FC Profile", ref selIdx, labels, labels.Length))
+            {
+                _selectedFcKey = keys[selIdx];
+                _cachedLocalRevision = -1;
+            }
+            ImGui.SameLine();
+        }
+        else if (!isLive)
+        {
+            ImGui.SameLine();
+            ImGui.TextDisabled("[CACHED]");
+        }
+
         ImGui.SameLine();
         if (ImGui.SmallButton("Refresh"))
             _tracker.RefreshNow();
 
-        if (_config.SyncMode == StorageMode.SelfHostedServer && !string.IsNullOrWhiteSpace(_config.ServerUrl))
+        var (serverUrl, _, _, _) = _config.ResolveServerSettings(profile);
+        if (_config.SyncMode == StorageMode.SelfHostedServer && !string.IsNullOrWhiteSpace(serverUrl))
         {
             ImGui.SameLine();
             if (ImGui.SmallButton("Open Web UI"))
-                OpenExternalUrl(_config.ServerUrl.Trim().TrimEnd('/'));
+                OpenExternalUrl(serverUrl.TrimEnd('/'));
         }
 
         if (!string.IsNullOrEmpty(_statusMessage))
@@ -176,23 +211,29 @@ public sealed class MainWindow : Window
 
     private void EnsureLocalCache()
     {
-        var rev = _localStore.Revision;
-        if (rev == _cachedLocalRevision && _cachedOverview is not null && _cachedFleetStats is not null)
+        var key = EffectiveFcKey;
+        var store = SelectedStore;
+        var rev = store.Revision;
+        if (string.Equals(key, _cachedFcKey, StringComparison.OrdinalIgnoreCase) &&
+            rev == _cachedLocalRevision && _cachedOverview is not null && _cachedFleetStats is not null)
             return;
 
-        _cachedOverview = _localStore.ComputeOverview();
-        _cachedFleetStats = _localStore.ComputeFleetStats();
-        _cachedLocalTxs = _localStore.GetTransactions();
-        _cachedLocalAudits = _localStore.GetAudits();
-        _cachedLocalVoyages = _localStore.GetVoyages();
-        _cachedLocalDeltas = _localStore.GetObservedDeltas();
+        _cachedOverview = store.ComputeOverview();
+        _cachedFleetStats = store.ComputeFleetStats();
+        _cachedLocalTxs = store.GetTransactions();
+        _cachedLocalAudits = store.GetAudits();
+        _cachedLocalVoyages = store.GetVoyages();
+        _cachedLocalDeltas = store.GetObservedDeltas();
         _cachedLocalRevision = rev;
+        _cachedFcKey = key;
     }
 
     private void DrawLiveChestSummary(out ChestSnapshot? chest)
     {
-        chest = _config.LastChest;
-        var loadedBadge = _tracker.IsChestGilLoadedNow ? "LIVE" : "CACHED";
+        var profile = SelectedProfile;
+        chest = profile.LastChest;
+        var isLive = string.Equals(profile.FcKey, _tracker.ActiveFcKey, StringComparison.OrdinalIgnoreCase) && _tracker.IsChestGilLoadedNow;
+        var loadedBadge = isLive ? "LIVE" : "CACHED";
         var gilText = chest is not null ? $"{chest.Gil:N0} Gil" : "Open Company Chest once in-game";
 
         ImGui.TextUnformatted($"Company Chest Gil [{loadedBadge}]: {gilText}");
@@ -215,7 +256,9 @@ public sealed class MainWindow : Window
         ImGui.Spacing();
         ImGui.TextUnformatted("Server Sync Companion");
 
-        var hasServer = !string.IsNullOrWhiteSpace(_config.ServerUrl) && !string.IsNullOrWhiteSpace(_config.ServerApiKey);
+        var profile = SelectedProfile;
+        var (serverUrl, serverKey, _, _) = _config.ResolveServerSettings(profile);
+        var hasServer = !string.IsNullOrWhiteSpace(serverUrl) && !string.IsNullOrWhiteSpace(serverKey);
         if (!hasServer)
         {
             ImGui.TextColored(new Vector4(0.95f, 0.72f, 0.25f, 1f), "Configure Server URL and plugin_sync API Key under Settings.");
@@ -239,19 +282,25 @@ public sealed class MainWindow : Window
             }
             ImGui.EndDisabled();
 
-            ImGui.SameLine();
-            ImGui.BeginDisabled(_syncBusy || _config.CachedSubmarines.Count == 0);
-            if (ImGui.Button("Sync Workshop Now"))
-                SendSubmarinesToServer();
-            ImGui.EndDisabled();
+            if (WorkshopEnabledForSelected)
+            {
+                ImGui.SameLine();
+                ImGui.BeginDisabled(_syncBusy || profile.CachedSubmarines.Count == 0);
+                if (ImGui.Button("Sync Workshop Now"))
+                    SendSubmarinesToServer();
+                ImGui.EndDisabled();
+            }
 
             ImGui.SameLine();
             if (ImGui.Button("Open Full Web Dashboard"))
-                OpenExternalUrl(_config.ServerUrl.Trim().TrimEnd('/'));
+                OpenExternalUrl(serverUrl.TrimEnd('/'));
         }
 
-        ImGui.Separator();
-        DrawSubmarineTable(_config.CachedSubmarines, compact: true);
+        if (WorkshopEnabledForSelected)
+        {
+            ImGui.Separator();
+            DrawSubmarineTable(profile.CachedSubmarines, compact: true);
+        }
     }
 
     private void DrawStandaloneOverviewTab()
@@ -330,17 +379,21 @@ public sealed class MainWindow : Window
         string selectedCategory = string.Empty;
         if (kind == TransactionKind.Income)
         {
+            var cats = _config.CustomIncomeCategories.Count > 0 ? _config.CustomIncomeCategories.ToArray() : Configuration.DefaultIncomeCategories;
+            _incomeCategoryIdx = Math.Clamp(_incomeCategoryIdx, 0, cats.Length - 1);
             ImGui.SameLine();
             ImGui.SetNextItemWidth(210f);
-            ImGui.Combo("Category", ref _incomeCategoryIdx, IncomeCategories, IncomeCategories.Length);
-            selectedCategory = IncomeCategories[_incomeCategoryIdx];
+            ImGui.Combo("Category", ref _incomeCategoryIdx, cats, cats.Length);
+            selectedCategory = cats[_incomeCategoryIdx];
         }
         else if (kind == TransactionKind.Expense)
         {
+            var cats = _config.CustomExpenseCategories.Count > 0 ? _config.CustomExpenseCategories.ToArray() : Configuration.DefaultExpenseCategories;
+            _expenseCategoryIdx = Math.Clamp(_expenseCategoryIdx, 0, cats.Length - 1);
             ImGui.SameLine();
             ImGui.SetNextItemWidth(210f);
-            ImGui.Combo("Category", ref _expenseCategoryIdx, ExpenseCategories, ExpenseCategories.Length);
-            selectedCategory = ExpenseCategories[_expenseCategoryIdx];
+            ImGui.Combo("Category", ref _expenseCategoryIdx, cats, cats.Length);
+            selectedCategory = cats[_expenseCategoryIdx];
         }
         else
         {
@@ -410,10 +463,11 @@ public sealed class MainWindow : Window
 
             try
             {
-                _localStore.AddTransaction(draft);
+                var store = SelectedStore;
+                store.AddTransaction(draft);
                 if (_pendingDeltaId > 0)
                 {
-                    _localStore.MarkDeltaLinked(_pendingDeltaId);
+                    store.MarkDeltaLinked(_pendingDeltaId);
                     _pendingDeltaId = 0;
                 }
                 _logAmountText = string.Empty;
@@ -442,15 +496,17 @@ public sealed class MainWindow : Window
     private void DrawStandaloneWorkshopTab()
     {
         EnsureLocalCache();
-        var subs = _config.CachedSubmarines;
-        var workshopBadge = _tracker.IsInWorkshopNow ? "LIVE IN WORKSHOP" : "CACHED";
+        var subs = SelectedProfile.CachedSubmarines;
+        var workshopBadge = _tracker.IsInWorkshopNow && string.Equals(SelectedProfile.FcKey, _tracker.ActiveFcKey, StringComparison.OrdinalIgnoreCase)
+            ? "LIVE IN WORKSHOP"
+            : "CACHED";
         ImGui.TextUnformatted($"Submersible Fleet [{workshopBadge}]");
 
         ImGui.SameLine();
         ImGui.BeginDisabled(subs.Count == 0);
         if (ImGui.Button("Save Voyages Locally"))
         {
-            var added = _localStore.RecordSubmarineVoyages(subs);
+            var added = SelectedStore.RecordSubmarineVoyages(subs);
             SetStatus($"Recorded {added} new voyage(s) in local history.", false);
         }
         ImGui.EndDisabled();
@@ -471,11 +527,11 @@ public sealed class MainWindow : Window
                     var draft = new FinanceTransactionDraft(
                         Kind: TransactionKind.Income,
                         MemberName: _tracker.CurrentCharacterName,
-                        Category: "Submarine / Workshop",
+                        Category: "Submarines / Workshop",
                         DateIso: DateTimeOffset.Now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
                         AmountGil: totalSalvage,
                         Details: $"Submersible salvaged accessories ({subs.Count} subs)");
-                    _localStore.AddTransaction(draft);
+                    SelectedStore.AddTransaction(draft);
                     SetStatus($"Logged {totalSalvage:N0} Gil salvage income locally.", false);
                 }
             }
@@ -699,10 +755,18 @@ public sealed class MainWindow : Window
             changed = true;
         }
 
+        var wsGlobal = _config.EnableWorkshopTrackingGlobal;
+        if (ImGui.Checkbox("Enable Submarine / Workshop Tracking (disable if using AutoRetainer/SubmarineTracker)", ref wsGlobal))
+        {
+            _config.EnableWorkshopTrackingGlobal = wsGlobal;
+            changed = true;
+        }
+
+        var profile = SelectedProfile;
         if (_config.SyncMode == StorageMode.SelfHostedServer)
         {
             ImGui.Separator();
-            ImGui.TextUnformatted("CompanyLedger-Server Companion Settings:");
+            ImGui.TextUnformatted("CompanyLedger-Server Companion Settings (Global):");
 
             var serverUrl = _config.ServerUrl;
             if (ImGui.InputText("Server URL", ref serverUrl, 512))
@@ -732,19 +796,83 @@ public sealed class MainWindow : Window
                 changed = true;
             }
 
-            ImGui.BeginDisabled(_syncBusy || string.IsNullOrWhiteSpace(_config.ServerUrl));
+            ImGui.Spacing();
+            ImGui.TextUnformatted($"Active FC Workspace Binding ({profile.FcInfo?.Name ?? profile.FcKey}):");
+            var serverFcId = profile.ServerFcId;
+            if (ImGui.InputText("Server FC ID / Slug (optional)", ref serverFcId, 64))
+            {
+                profile.ServerFcId = serverFcId;
+                changed = true;
+            }
+            var fcUrlOverride = profile.ServerUrlOverride;
+            if (ImGui.InputText("Per-FC Server URL Override (optional)", ref fcUrlOverride, 512))
+            {
+                profile.ServerUrlOverride = fcUrlOverride;
+                changed = true;
+            }
+            var fcWorkshop = profile.EnableWorkshopTracking;
+            if (ImGui.Checkbox("Track Workshop for this FC", ref fcWorkshop))
+            {
+                profile.EnableWorkshopTracking = fcWorkshop;
+                changed = true;
+            }
+
+            var (effUrl, effKey, effFcId, effGameId) = _config.ResolveServerSettings(profile);
+            ImGui.BeginDisabled(_syncBusy || string.IsNullOrWhiteSpace(effUrl));
             if (ImGui.Button("Test Server Connection"))
             {
                 RunAsyncSync(async () =>
                 {
-                    var health = await _serverClient.CheckHealthAsync(_config.ServerUrl).ConfigureAwait(false);
-                    if (!health.Success || string.IsNullOrWhiteSpace(_config.ServerApiKey))
+                    var health = await _serverClient.CheckHealthAsync(effUrl).ConfigureAwait(false);
+                    if (!health.Success || string.IsNullOrWhiteSpace(effKey))
                         return health;
-                    var (ovRes, _) = await _serverClient.FetchOverviewAsync(_config.ServerUrl, _config.ServerApiKey).ConfigureAwait(false);
+                    var (ovRes, _) = await _serverClient.FetchOverviewAsync(effUrl, effKey, fcId: effFcId, fcGameId: effGameId).ConfigureAwait(false);
                     return ovRes;
                 });
             }
+            ImGui.SameLine();
+            if (ImGui.Button("Refresh Categories from Server"))
+            {
+                RunAsyncSync(async () =>
+                {
+                    var (res, cats) = await _serverClient.FetchCategoriesAsync(effUrl, effKey, fcId: effFcId, fcGameId: effGameId).ConfigureAwait(false);
+                    if (res.Success && cats.Count > 0)
+                    {
+                        var inc = cats.Where(static c => string.Equals(c.Kind, "income", StringComparison.OrdinalIgnoreCase)).Select(static c => c.Name).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                        var exp = cats.Where(static c => string.Equals(c.Kind, "expense", StringComparison.OrdinalIgnoreCase)).Select(static c => c.Name).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                        if (inc.Count > 0) _config.CustomIncomeCategories = inc;
+                        if (exp.Count > 0) _config.CustomExpenseCategories = exp;
+                        _pluginInterface.SavePluginConfig(_config);
+                    }
+                    return res;
+                });
+            }
             ImGui.EndDisabled();
+        }
+        else
+        {
+            ImGui.Separator();
+            ImGui.TextUnformatted("Standalone Categories:");
+            var kindNames = new[] { "Income", "Expense" };
+            ImGui.SetNextItemWidth(100f);
+            ImGui.Combo("Cat Type", ref _newCategoryKindIdx, kindNames, kindNames.Length);
+            ImGui.SameLine();
+            ImGui.SetNextItemWidth(200f);
+            ImGui.InputText("New Category", ref _newCategoryText, 60);
+            ImGui.SameLine();
+            if (ImGui.Button("Add Category") && !string.IsNullOrWhiteSpace(_newCategoryText))
+            {
+                var list = _newCategoryKindIdx == 0 ? _config.CustomIncomeCategories : _config.CustomExpenseCategories;
+                var name = _newCategoryText.Trim();
+                if (!list.Any(c => string.Equals(c, name, StringComparison.OrdinalIgnoreCase)))
+                {
+                    list.Add(name);
+                    changed = true;
+                }
+                _newCategoryText = string.Empty;
+            }
+            ImGui.TextDisabled($"Income: {string.Join(", ", _config.CustomIncomeCategories)}");
+            ImGui.TextDisabled($"Expense: {string.Join(", ", _config.CustomExpenseCategories)}");
         }
 
         ImGui.Separator();
@@ -761,8 +889,10 @@ public sealed class MainWindow : Window
 
     private void ExportLocalBackupJson()
     {
-        var json = _localStore.ExportBackupJson();
-        var exportPath = Path.Combine(_pluginInterface.ConfigDirectory.FullName, "companyledger-backup.json");
+        var json = SelectedStore.ExportBackupJson();
+        var suffix = FcProfileKey.FileSafeSuffix(EffectiveFcKey);
+        var filename = string.IsNullOrEmpty(suffix) ? "companyledger-backup.json" : $"companyledger-backup-{suffix}.json";
+        var exportPath = Path.Combine(_pluginInterface.ConfigDirectory.FullName, filename);
         Directory.CreateDirectory(_pluginInterface.ConfigDirectory.FullName);
         File.WriteAllText(exportPath, json, System.Text.Encoding.UTF8);
         ImGui.SetClipboardText(json);
@@ -771,8 +901,10 @@ public sealed class MainWindow : Window
 
     private void ExportLocalCsv()
     {
-        var csv = _localStore.ExportTransactionsCsv();
-        var exportPath = Path.Combine(_pluginInterface.ConfigDirectory.FullName, "companyledger-export.csv");
+        var csv = SelectedStore.ExportTransactionsCsv();
+        var suffix = FcProfileKey.FileSafeSuffix(EffectiveFcKey);
+        var filename = string.IsNullOrEmpty(suffix) ? "companyledger-export.csv" : $"companyledger-export-{suffix}.csv";
+        var exportPath = Path.Combine(_pluginInterface.ConfigDirectory.FullName, filename);
         Directory.CreateDirectory(_pluginInterface.ConfigDirectory.FullName);
         File.WriteAllText(exportPath, csv, System.Text.Encoding.UTF8);
         ImGui.SetClipboardText(csv);
@@ -781,7 +913,7 @@ public sealed class MainWindow : Window
 
     private void RecordLocalAudit(ChestSnapshot chest)
     {
-        var rec = _localStore.RecordAudit(
+        var rec = SelectedStore.RecordAudit(
             chest.Gil,
             _tracker.CurrentCharacterName,
             _auditNotes);
@@ -790,6 +922,8 @@ public sealed class MainWindow : Window
 
     private void SendAuditToServer(ChestSnapshot chest)
     {
+        var profile = SelectedProfile;
+        var (url, key, fcId, fcGameId) = _config.ResolveServerSettings(profile);
         var req = new ServerAuditRequest(
             ActualGil: chest.Gil,
             AuditedBy: _tracker.CurrentCharacterName,
@@ -797,19 +931,21 @@ public sealed class MainWindow : Window
             Notes: _auditNotes.Trim());
         RunAsyncSync(async () =>
         {
-            var (res, _) = await _serverClient.PostAuditAsync(_config.ServerUrl, _config.ServerApiKey, req).ConfigureAwait(false);
+            var (res, _) = await _serverClient.PostAuditAsync(url, key, req, fcId: fcId, fcGameId: fcGameId).ConfigureAwait(false);
             return res;
         });
     }
 
     private void SendSubmarinesToServer()
     {
+        var profile = SelectedProfile;
+        var (url, key, fcId, fcGameId) = _config.ResolveServerSettings(profile);
         var req = TrackerService.BuildSubmarineSyncRequest(
-            _config.CachedSubmarines,
-            _config.LastChest,
+            profile.CachedSubmarines,
+            profile.LastChest,
             _tracker.CurrentCharacterName,
             DateTimeOffset.UtcNow);
-        RunAsyncSync(() => _serverClient.SyncSubmarinesAsync(_config.ServerUrl, _config.ServerApiKey, req));
+        RunAsyncSync(() => _serverClient.SyncSubmarinesAsync(url, key, req, fcId: fcId, fcGameId: fcGameId));
     }
 
     private void SetStatus(string message, bool isError)

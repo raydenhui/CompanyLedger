@@ -38,15 +38,16 @@ public sealed class ServerSyncClient
     public async Task<(SyncResult Result, ServerOverviewDto? Overview)> FetchOverviewAsync(
         string serverUrl,
         string apiKey,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? fcId = null,
+        string? fcGameId = null)
     {
         if (!TryBuildAuthInputs(serverUrl, apiKey, "/api/v1/overview", out var uri, out var token, out var err))
             return (new SyncResult(false, err), null);
 
         try
         {
-            using var req = new HttpRequestMessage(HttpMethod.Get, uri);
-            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            using var req = CreateAuthGet(uri, token, fcId, fcGameId);
             using var response = await _httpClient.SendAsync(req, cancellationToken).ConfigureAwait(false);
             var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
@@ -64,18 +65,80 @@ public sealed class ServerSyncClient
         }
     }
 
+    public async Task<(SyncResult Result, IReadOnlyList<ServerCategoryDto> Categories)> FetchCategoriesAsync(
+        string serverUrl,
+        string apiKey,
+        CancellationToken cancellationToken = default,
+        string? fcId = null,
+        string? fcGameId = null)
+    {
+        if (!TryBuildAuthInputs(serverUrl, apiKey, "/api/v1/categories", out var uri, out var token, out var err))
+            return (new SyncResult(false, err), []);
+
+        try
+        {
+            using var req = CreateAuthGet(uri, token, fcId, fcGameId);
+            using var response = await _httpClient.SendAsync(req, cancellationToken).ConfigureAwait(false);
+            var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode)
+                return (new SyncResult(false, FormatHttpError(response.StatusCode, body)), []);
+
+            using var doc = JsonDocument.Parse(body);
+            if (!doc.RootElement.TryGetProperty("items", out var itemsEl) || itemsEl.ValueKind != JsonValueKind.Array)
+                return (new SyncResult(true, "Loaded 0 categories."), []);
+
+            var list = JsonSerializer.Deserialize<List<ServerCategoryDto>>(itemsEl.GetRawText()) ?? [];
+            return (new SyncResult(true, $"Loaded {list.Count} categories from server."), list);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException)
+        {
+            return (new SyncResult(false, $"Failed to fetch categories: {ex.Message}"), []);
+        }
+    }
+
+    public async Task<(SyncResult Result, IReadOnlyList<ServerWorkspaceDto> Workspaces)> FetchWorkspacesAsync(
+        string serverUrl,
+        string apiKey,
+        CancellationToken cancellationToken = default)
+    {
+        if (!TryBuildAuthInputs(serverUrl, apiKey, "/api/v1/fcs", out var uri, out var token, out var err))
+            return (new SyncResult(false, err), []);
+
+        try
+        {
+            using var req = CreateAuthGet(uri, token, null, null);
+            using var response = await _httpClient.SendAsync(req, cancellationToken).ConfigureAwait(false);
+            var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode)
+                return (new SyncResult(false, FormatHttpError(response.StatusCode, body)), []);
+
+            using var doc = JsonDocument.Parse(body);
+            if (!doc.RootElement.TryGetProperty("items", out var itemsEl) || itemsEl.ValueKind != JsonValueKind.Array)
+                return (new SyncResult(true, "Loaded 0 FC workspaces."), []);
+
+            var list = JsonSerializer.Deserialize<List<ServerWorkspaceDto>>(itemsEl.GetRawText()) ?? [];
+            return (new SyncResult(true, $"Loaded {list.Count} FC workspace(s)."), list);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException)
+        {
+            return (new SyncResult(false, $"Failed to fetch FC workspaces: {ex.Message}"), []);
+        }
+    }
+
     public async Task<(SyncResult Result, ServerAuditRecordDto? Saved)> PostAuditAsync(
         string serverUrl,
         string apiKey,
         ServerAuditRequest payload,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? fcId = null,
+        string? fcGameId = null)
     {
         if (!TryBuildAuthInputs(serverUrl, apiKey, "/api/v1/audits", out var uri, out var token, out var err))
             return (new SyncResult(false, err), null);
 
         try
         {
-            using var req = CreateJsonPost(HttpMethod.Post, uri, token, payload);
+            using var req = CreateJsonPost(HttpMethod.Post, uri, token, payload, fcId, fcGameId);
             using var response = await _httpClient.SendAsync(req, cancellationToken).ConfigureAwait(false);
             var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
@@ -97,14 +160,16 @@ public sealed class ServerSyncClient
         string serverUrl,
         string apiKey,
         ServerDeltaRequest payload,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? fcId = null,
+        string? fcGameId = null)
     {
         if (!TryBuildAuthInputs(serverUrl, apiKey, "/api/v1/chest/deltas", out var uri, out var token, out var err))
             return new SyncResult(false, err);
 
         try
         {
-            using var req = CreateJsonPost(HttpMethod.Post, uri, token, payload);
+            using var req = CreateJsonPost(HttpMethod.Post, uri, token, payload, fcId, fcGameId);
             using var response = await _httpClient.SendAsync(req, cancellationToken).ConfigureAwait(false);
             var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
@@ -122,14 +187,16 @@ public sealed class ServerSyncClient
         string serverUrl,
         string apiKey,
         ServerSubmarineSyncRequest payload,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? fcId = null,
+        string? fcGameId = null)
     {
         if (!TryBuildAuthInputs(serverUrl, apiKey, "/api/v1/submarines/sync", out var uri, out var token, out var err))
             return new SyncResult(false, err);
 
         try
         {
-            using var req = CreateJsonPost(HttpMethod.Put, uri, token, payload);
+            using var req = CreateJsonPost(HttpMethod.Put, uri, token, payload, fcId, fcGameId);
             using var response = await _httpClient.SendAsync(req, cancellationToken).ConfigureAwait(false);
             var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
@@ -151,14 +218,16 @@ public sealed class ServerSyncClient
         string serverUrl,
         string apiKey,
         ServerTransactionRequest payload,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? fcId = null,
+        string? fcGameId = null)
     {
         if (!TryBuildAuthInputs(serverUrl, apiKey, "/api/v1/transactions", out var uri, out var token, out var err))
             return new SyncResult(false, err);
 
         try
         {
-            using var req = CreateJsonPost(HttpMethod.Post, uri, token, payload);
+            using var req = CreateJsonPost(HttpMethod.Post, uri, token, payload, fcId, fcGameId);
             using var response = await _httpClient.SendAsync(req, cancellationToken).ConfigureAwait(false);
             var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
@@ -172,10 +241,27 @@ public sealed class ServerSyncClient
         }
     }
 
-    private static HttpRequestMessage CreateJsonPost<T>(HttpMethod method, Uri uri, string token, T payload)
+    private static void AttachFcHeaders(HttpRequestMessage req, string? fcId, string? fcGameId)
+    {
+        if (!string.IsNullOrWhiteSpace(fcId))
+            req.Headers.TryAddWithoutValidation("X-FC-ID", fcId.Trim());
+        if (!string.IsNullOrWhiteSpace(fcGameId))
+            req.Headers.TryAddWithoutValidation("X-FC-Game-ID", fcGameId.Trim());
+    }
+
+    private static HttpRequestMessage CreateAuthGet(Uri uri, string token, string? fcId, string? fcGameId)
+    {
+        var req = new HttpRequestMessage(HttpMethod.Get, uri);
+        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        AttachFcHeaders(req, fcId, fcGameId);
+        return req;
+    }
+
+    private static HttpRequestMessage CreateJsonPost<T>(HttpMethod method, Uri uri, string token, T payload, string? fcId = null, string? fcGameId = null)
     {
         var req = new HttpRequestMessage(method, uri);
         req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        AttachFcHeaders(req, fcId, fcGameId);
         req.Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
         return req;
     }
